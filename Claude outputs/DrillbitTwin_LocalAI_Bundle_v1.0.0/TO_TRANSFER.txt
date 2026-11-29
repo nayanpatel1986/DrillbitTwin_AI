@@ -1,0 +1,41 @@
+DRILLBIT TWIN LOCAL AI BUNDLE - FILES TO TRANSFER (approved transfer process only)
+
+These files could not be obtained from the preparation environment (GitHub releases and Hugging Face are blocked there).
+Download them on an approved internet-connected machine from the OFFICIAL source below, verify the SHA-256,
+transfer them with your approved method, and place them at the path shown (relative to this bundle folder).
+Then run "Verify Local AI bundle.bat" - every line must be OK.
+
+Checksums were read from the official release/model pages on 28 Nov 2026; the installer refuses any file that does not match.
+Before downloading, confirm on the same page that the checksum shown is identical.
+
+REQUIRED for the recommended tier (PCs with 12 GB RAM or more, e.g. this development PC):
+
+1. runtime\llama-b11669-bin-win-cpu-x64.zip
+   llama.cpp llama-server, Windows x64 CPU build, release b11669 - licence MIT - about 18.6 MB
+   https://github.com/ggml-org/llama.cpp/releases/download/b11669/llama-b11669-bin-win-cpu-x64.zip
+   (release page: https://github.com/ggml-org/llama.cpp/releases/tag/b11669)
+   SHA-256 37b3efcf962847ca869745fd4ccf7f5e7e8dacfeff9fa3523b4ca8cdc66d632b
+
+2. models\Qwen3-4B-Q4_K_M.gguf
+   Qwen3-4B GGUF Q4_K_M, official Qwen repository - licence Apache-2.0 - about 2.5 GB
+   https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf
+   SHA-256 7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5
+
+3. licenses\Qwen3-4B-GGUF_LICENSE.txt
+   The LICENSE file of the same repository (Apache-2.0 text), saved under this name.
+   https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/LICENSE
+
+OPTIONAL - only for target PCs with 8 to 11 GB RAM (small tier):
+
+4. models\qwen2.5-1.5b-instruct-q4_k_m.gguf
+   Qwen2.5-1.5B-Instruct GGUF Q4_K_M, official Qwen repository - licence Apache-2.0 - about 1.12 GB
+   https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf
+   SHA-256 6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e
+
+5. licenses\Qwen2.5-1.5B-Instruct-GGUF_LICENSE.txt
+   https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/LICENSE
+
+Example verification on the download machine (PowerShell):
+   Get-FileHash .\Qwen3-4B-Q4_K_M.gguf -Algorithm SHA256
+
+Without items 1-2 the installer can still install the application update with  --model none  (assistant in limited mode).

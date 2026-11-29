@@ -1,0 +1,37 @@
+DRILLBIT TWIN WINDOWS-ONLY OFFLINE PACKAGE - 19 OCTOBER 2026
+
+frontend/          Complete original frontend project, dependencies, assets and dist build
+backend/           Complete original backend project, including scripts and tests
+runtime/python/    Python 3.11.9 x64 and installed backend dependencies
+runtime/node/      Node.js and npm for frontend development/builds
+runtime/influx/    Legacy InfluxDB reader used only for one-time history migration
+runtime/pgsql/     PostgreSQL 15.13 with TimescaleDB 2.17.2 Windows extension
+runtime/telegraf/  Telegraf 1.28.5 Windows PLC collector
+runtime/mosquitto/ Mosquitto 2.0.22 Windows MQTT server and clients
+runtime/nginx/     nginx 1.28.0 Windows frontend/API/WebSocket server
+backups/           Timescale/PostgreSQL dump, legacy history source and MQTT snapshot
+config.env         Existing application environment, with native endpoints set by launcher
+DrillbitTwin.ico   User-supplied application icon
+launcher.py        Windows start/stop supervisor and Telegraf configuration watcher
+DrillbitTwin start.exe / stop.exe  Main launchers with the DrillbitTwin icon
+package-manifest.json  Every packaged file and its SHA-256 fingerprint
+
+Database snapshot: 3 wells, 1 Modbus device, 3 users.
+Latest available Modbus history in this snapshot: 29 September 2026, 14:09:21 India time.
+Historical data is available by selecting its recorded date range. New data requires PLC connectivity.
+
+Verified locally: native database restore; production frontend asset loading; admin login;
+backend health; historical data API (129 returned points in a two-hour recorded window);
+Telegraf native configuration parsing and hot reload; MQTT publish/subscribe; stop/restart.
+PLC hardware connectivity on the offline PC must be verified at the rig.
+
+Runtime downloads:
+https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip
+https://get.enterprisedb.com/postgresql/postgresql-15.13-1-windows-x64-binaries.zip
+https://github.com/timescale/timescaledb/releases/download/2.17.2/timescaledb-postgresql-15-windows-amd64.zip
+https://download.influxdata.com/influxdb/releases/v2.7.12/influxdb2-2.7.12-windows.zip (migration only)
+https://dl.influxdata.com/telegraf/releases/telegraf-1.28.5_windows_amd64.zip
+https://mosquitto.org/files/binary/win64/mosquitto-2.0.22-install-windows-x64.exe
+https://nginx.org/download/nginx-1.28.0.zip
+Microsoft C++ runtime DLLs are bundled app-locally. An offline Microsoft redistributable
+installer is also included at runtime/mosquitto/vc_redist.x64.exe.

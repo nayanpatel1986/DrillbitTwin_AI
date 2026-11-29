@@ -1,0 +1,19 @@
+# Never commit secrets, data or binaries
+config.env
+*.env
+data/
+logs/
+runtime/
+backups/
+_backups/
+_staging*/
+**/node_modules/
+**/__pycache__/
+frontend/dist/
+*.log
+*.exe
+*.lnk
+*.gguf
+*.zip
+*.whl
+*.pyc

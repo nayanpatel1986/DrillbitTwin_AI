@@ -1,0 +1,48 @@
+DrillBit Twin local AI check Sat 11/28/2026  9:07:41.87 
+==== CPU / RAM / OS ==== 
+
+
+Name                      : Intel(R) Core(TM) Ultra 5 125H
+NumberOfCores             : 14
+NumberOfLogicalProcessors : 18
+
+
+
+
+
+RAM_GB : 15.4
+
+
+
+
+
+Caption : Microsoft Windows 11 Home Single Language
+Version : 10.0.26200
+
+
+
+==== GPU ==== 
+
+
+Name          : Intel(R) Arc(TM) Graphics
+VRAM_GB       : 2
+DriverVersion : 32.0.101.8132
+
+
+
+INFO: Could not find files for the given pattern(s).
+==== DISK ==== 
+
+Name FreeGB UsedGB
+---- ------ ------
+C       199    362
+D       334     56
+
+
+==== LOCAL LLM RUNTIMES ==== 
+INFO: Could not find files for the given pattern(s).
+INFO: Could not find files for the given pattern(s).
+INFO: Could not find files for the given pattern(s).
+==== LISTENING LOCAL ENDPOINTS (11434 ollama, 1234 lmstudio, 8080 llama.cpp) ==== 
+  TCP    0.0.0.0:8080           0.0.0.0:0              LISTENING       27036
+done 

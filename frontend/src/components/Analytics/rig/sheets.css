@@ -1,0 +1,49 @@
+/* View-details pop-ups (stand sheet, trip sheet, flowback, overview evidence). Panels are not changed. */
+.ds-head-r { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.sd-btn { background: transparent; border: 1px solid #2b6cb0; color: #9fd0ff; border-radius: 3px; font-size: 11px; line-height: 1.2; padding: 1px 6px; cursor: pointer; white-space: nowrap; }
+.sd-btn:hover { background: #0c2f55; color: #fff; }
+.sd-modal { position: fixed; inset: 0; background: rgba(2, 8, 20, 0.72); z-index: 1000; display: grid; place-items: center; }
+.sd-box { background: #071a30; border: 1px solid #1e6fb5; border-radius: 6px; width: min(1280px, 96vw); max-height: 90vh; display: flex; flex-direction: column; color: #e2ecf7; }
+.sd-box > header { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid #1e4b7a; }
+.sd-box > header h3 { margin: 0; font-size: 15px; }
+.sd-box > header button { background: none; border: 0; color: #e2ecf7; font-size: 22px; cursor: pointer; }
+.sd-body { padding: 10px 12px; overflow: auto; font-size: 12.5px; line-height: 1.4; }
+.sd-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
+.sd-sim { background: #7c2d12; color: #fff; font-weight: 700; padding: 2px 8px; border-radius: 3px; font-size: 11px; }
+.sd-chips { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.sd-chips button { background: #0b2440; border: 1px solid #1e4b7a; color: #cfe3f7; border-radius: 3px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+.sd-chips button[aria-pressed='true'] { background: #1e6fb5; color: #fff; }
+.sd-trips { margin-bottom: 6px; }
+.sd-note { color: #a9c3de; flex: 1; }
+.sd-muted { color: #8aa4c0; }
+.sd-warn { color: #fbbf24; }
+.sd-watch { color: #fbbf24; font-weight: 700; } .sd-alert { color: #f87171; font-weight: 700; }
+.sd-grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-bottom: 8px; }
+.sd-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.sd-table th, .sd-table td { border-bottom: 1px solid #143a60; padding: 3px 6px; text-align: right; white-space: nowrap; }
+.sd-table th:first-child, .sd-table td:first-child { text-align: left; }
+.sd-table thead th { position: sticky; top: 0; background: #0a2240; color: #9fc3e6; font-weight: 600; }
+.sd-table tr.is-sel td { background: #0f3560; }
+.sd-table tbody tr { cursor: default; }
+.sd-evlist tbody tr { cursor: pointer; }
+.sd-row-watch td { color: #fde68a; } .sd-row-alert td { color: #fca5a5; }
+.sd-flags { text-align: left !important; white-space: normal !important; max-width: 280px; }
+.sd-kv th { text-align: left; color: #9fc3e6; width: 40%; } .sd-kv td { text-align: left; white-space: normal; }
+.sd-scroll { max-height: 42vh; overflow: auto; }
+.sd-sub { color: #9fc3e6; margin: 2px 0 4px; }
+.sd-kpis { display: flex; flex-wrap: wrap; gap: 14px; margin: 4px 0 6px; }
+.sd-method { color: #8aa4c0; font-size: 11.5px; margin-top: 8px; }
+.sd-hist { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 120px; padding-bottom: 14px; border-bottom: 1px solid #1e4b7a; }
+.sd-hist > div { flex: 1; background: #2f80c9; min-height: 1px; }
+.sd-hist > div.is-mark { background: #fbbf24; }
+.sd-hist-ax { position: absolute; bottom: -2px; left: 0; font-size: 10.5px; color: #8aa4c0; } .sd-hist-ax.is-r { left: auto; right: 0; }
+.sd-svg { width: 100%; height: auto; display: block; background: #061629; border: 1px solid #143a60; margin: 4px 0; }
+.sd-svg .sd-line { fill: none; stroke: #38bdf8; stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+.sd-svg .sd-p50 { fill: none; stroke: #94a3b8; stroke-dasharray: 4 3; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.sd-svg .sd-band { fill: rgba(148, 163, 184, 0.22); stroke: none; }
+.sd-svg .sd-zero { stroke: #335; stroke-width: 1; }
+.sd-svg .sd-ax { fill: #8aa4c0; font-size: 10px; }
+@media (max-width: 1100px) { .sd-grid2 { grid-template-columns: 1fr; } }
+.sd-fb { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+.sd-svg .sd-ax { font-size: 13px; }
+.sd-list { margin: 2px 0 6px 16px; padding: 0; }

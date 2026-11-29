@@ -1,0 +1,32 @@
+worker_processes 1;
+error_log logs/error.log;
+pid logs/nginx.pid;
+events { worker_connections 1024; }
+http {
+    include mime.types;
+    default_type application/octet-stream;
+    sendfile on;
+    client_max_body_size 100m;
+    server {
+        listen 0.0.0.0:@WEBPORT@;
+        root "@WEBROOT@";
+        index index.html;
+        location / { try_files $uri $uri/ /index.html; }
+        location = /index.html { add_header Cache-Control "no-store"; }
+        location /api/ {
+            proxy_pass http://127.0.0.1:@APIPORT@/;
+            proxy_set_header Host $host;
+            proxy_read_timeout 120s;
+        }
+        location /ws/ {
+            proxy_pass http://127.0.0.1:@APIPORT@;
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection "upgrade";
+            proxy_read_timeout 86400s;
+        }
+        location ~ ^/(messages/(incoming|receive)|central-messages(/incoming)?)$ {
+            proxy_pass http://127.0.0.1:@APIPORT@;
+        }
+    }
+}
