@@ -142,14 +142,15 @@ def get_sync_status(_: User = Depends(get_current_user)):
     return _sync_status()
 
 
+def _public_sync_config(config: Dict[str, Any]) -> Dict[str, Any]:
+    """Sync config without the device token; callers only learn whether one is set."""
+    public = {key: value for key, value in config.items() if key != "deviceToken"}
+    return {**public, "deviceTokenSet": bool(config.get("deviceToken")), **ca_status()}
+
+
 @router.get("/sync/config")
 def get_sync_config(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
-    config = _load_pref_json(db, SYNC_CONFIG_KEY, DEFAULT_SYNC_CONFIG)
-    return {
-        **config,
-        "deviceTokenSet": bool(config.get("deviceToken")),
-        **ca_status(),
-    }
+    return _public_sync_config(_load_pref_json(db, SYNC_CONFIG_KEY, DEFAULT_SYNC_CONFIG))
 
 
 @router.put("/sync/config")
@@ -176,14 +177,7 @@ def update_sync_config(payload: SyncConfigPayload, db: Session = Depends(get_db)
         next_config["deviceToken"] = payload.deviceToken
     _save_pref_json(db, SYNC_CONFIG_KEY, next_config)
     sync_agent.update_config(next_config)
-    return {
-        "success": True,
-        "config": {
-            **next_config,
-            "deviceTokenSet": bool(next_config.get("deviceToken")),
-            **ca_status(),
-        },
-    }
+    return {"success": True, "config": _public_sync_config(next_config)}
 
 
 @router.post("/sync/flush")
