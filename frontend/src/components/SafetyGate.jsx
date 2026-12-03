@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ShieldCheck, X, AlertCircle } from 'lucide-react';
-import axios from 'axios';
+import api from '../api';
 
 const SafetyGate = ({ isOpen, onClose, onSuccess, title = "Safety Override Required" }) => {
     const [pin, setPin] = useState('');
@@ -15,7 +15,7 @@ const SafetyGate = ({ isOpen, onClose, onSuccess, title = "Safety Override Requi
         setLoading(true);
         setError(null);
         try {
-            const response = await axios.post('/api/auth/verify-pin', { pin });
+            const response = await api.post('/auth/verify-pin', { pin });
             if (response.data.success) {
                 const verifiedPin = pin;
                 setPin('');

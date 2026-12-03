@@ -186,12 +186,8 @@ def delete_user(
     db.commit()
 
 @router.post("/verify-pin")
-async def verify_pin(data: PinVerify):
-    import os
-    manager_pin = os.getenv("MANAGER_PIN", "").strip()
-    if not manager_pin:
-        raise HTTPException(status_code=500, detail="MANAGER_PIN not configured in environment")
-        
-    if data.pin == manager_pin:
-        return {"success": True}
-    raise HTTPException(status_code=401, detail="Invalid Manager PIN")
+async def verify_pin(data: PinVerify, current_user: User = Depends(require_operator_or_admin)):
+    # Only users who can perform PIN-protected actions may test the PIN, with a per-user lockout.
+    from .pin import check_manager_pin
+    check_manager_pin(data.pin, subject=current_user.username)
+    return {"success": True}
