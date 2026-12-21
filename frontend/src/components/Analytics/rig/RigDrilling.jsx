@@ -34,16 +34,17 @@ export default function RigDrilling({ part = 'all' }) {
         {data && <>
             {show('kpis') && <>
             <div className="ra-kpis">
-                <Kpi label="On-bottom ROP" value={fmt(rop?.on_bottom_rop_mph, 1)} unit="m/hr" sub="Footage while drilling ÷ drilling time"
+                <Kpi label="On-bottom ROP" value={rop?.on_bottom_rop_note ? 'Insufficient data' : fmt(rop?.on_bottom_rop_mph, 1)} unit={rop?.on_bottom_rop_note ? undefined : 'm/hr'} sub={rop?.on_bottom_rop_note ? 'Hole depth not increasing - check signal' : 'Footage while drilling ÷ drilling time'} tone={rop?.on_bottom_rop_note ? 'warn' : undefined}
                     info="Validated hole-depth increase during drilling states, divided by on-bottom drilling time. Excludes connections, trips, reaming, depth resets and data gaps." />
                 <Kpi label="Interval-average ROP" value={fmt(intervalRop, 1)} unit="m/hr" sub="All footage ÷ covered period time"
                     info="Includes non-drilling time in the selected period (connections, circulating, etc.). Periods without data are excluded." />
                 <Kpi label="Instantaneous ROP (sensor)" value={fmt(rop?.sensor_rop_median_mph, 1)} unit="m/hr" sub={`Median while drilling · P90 ${fmt(rop?.sensor_rop_p90_mph, 1)}`}
                     info="The DAQ ROP tag, only for samples classified as drilling. Shown for comparison; not used for the calculated ROP." />
-                <Kpi label="Footage" value={fmt(rop?.footage_m, 1)} unit="m" sub={`${fmt(rop?.footage_other_m, 1)} m outside drilling states`} />
+                <Kpi label="Footage" value={fmt(rop?.footage_m, 1)} unit="m" sub={`${fmt(rop?.footage_other_m, 1)} m outside drilling states${rop?.footage_gap_m > 0 ? ` · ${fmt(rop.footage_gap_m, 1)} m during data gaps (not counted)` : ''}`}
+                    info="Increase of the highest hole depth reached (a depth that dips and comes back is not counted twice). Depth gained while no data was received is shown separately and not counted." />
                 <Kpi label="Drilling time" value={fmtDur(rop?.drilling_s)} sub="On bottom, weight on bit, pumping" />
                 <Kpi label="Excluded readings" value={`${rop?.depth_resets?.length || 0} / ${rop?.rejected_depth_steps || 0}`} sub="Depth resets / implausible steps"
-                    info={`Depth drops over ${data.config.depth_reset_m} m are resets. Steps faster than ${data.config.max_rop_mph} m/hr or across data gaps are rejected.`}
+                    info={`Depth drops over ${data.config.depth_reset_m} m are resets. Steps faster than ${data.config.max_rop_mph} m/hr are rejected; depth gained across data gaps is reported separately.`}
                     tone={rop?.depth_resets?.length ? 'warn' : undefined} />
             </div>
             </>}

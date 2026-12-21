@@ -1,7 +1,16 @@
 """Launch the unchanged application, with an explicit isolated verification mode."""
 import os
 import signal
+from pathlib import Path
+from dotenv import dotenv_values
 import uvicorn
+
+# The launcher can restart this child without reloading its own environment.
+if os.environ.get('DRILLBIT_ISOLATED_TEST') != '1':
+    storage = dotenv_values(Path(__file__).with_name('config.env')).get('SPECIALIZED_DB_PATH')
+    if storage:
+        os.environ['SPECIALIZED_DB_PATH'] = storage
+
 import main
 
 if hasattr(signal, 'SIGBREAK'):

@@ -39,7 +39,7 @@ COMPARE_METRICS = {
     "drilling_time": "drilling time (h)", "connection_median": "median connection time (min)", "connection_count": "number of connections",
     "trip_in_speed": "trip-in speed (m/hr)", "trip_out_speed": "trip-out speed (m/hr)", "activity_time": "time in an activity (h)",
 }
-ACTIVITIES = {"drilling": ["DRILLING_ROTARY", "DRILLING_SLIDE"], "rotary": ["DRILLING_ROTARY"], "slide": ["DRILLING_SLIDE"], "connection": ["CONNECTION"],
+ACTIVITIES = {"drilling": ["DRILLING_ROTARY", "DRILLING_SLIDE", "DRILLING_UNKNOWN"], "rotary": ["DRILLING_ROTARY"], "slide": ["DRILLING_SLIDE"], "connection": ["CONNECTION"],
               "trip in": ["TRIP_IN"], "trip out": ["TRIP_OUT"], "tripping": ["TRIP_IN", "TRIP_OUT"], "reaming": ["REAMING"], "circulating": ["CIRCULATING"],
               "stationary": ["STATIONARY"], "no data": ["NO_DATA"]}
 

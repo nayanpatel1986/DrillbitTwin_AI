@@ -34,13 +34,13 @@ METHOD = "ROBUST-Z v1"
 SIG = [("torque", "Torque", "kNm"), ("rpm", "RPM", "rpm"), ("flow_in", "Flow In", "gpm"), ("spp", "SPP", "psi"),
        ("hookload", "Hook load", "t"), ("wob", "WOB", "t"), ("flow_out_pct", "Return flow", "%")]
 NO_SENSOR = [("mud_temp", "Mud Temp", "°C"), ("vibration", "Vibration", "g")]
-GROUP = {"DRILLING_ROTARY": "rotary drilling", "DRILLING_SLIDE": "slide drilling", "CIRCULATING": "circulating", "REAMING": "reaming",
+GROUP = {"DRILLING_ROTARY": "rotary drilling", "DRILLING_SLIDE": "slide drilling", "DRILLING_UNKNOWN": "drilling (mode unknown)", "CIRCULATING": "circulating", "REAMING": "reaming",
          "TRIP_IN": "tripping", "TRIP_OUT": "tripping"}
 APPLIES = {"torque": {"rotary drilling", "reaming"}, "rpm": {"rotary drilling", "reaming"},
            "flow_in": {"rotary drilling", "slide drilling", "circulating", "reaming"}, "spp": {"rotary drilling", "slide drilling", "circulating", "reaming"},
            "hookload": {"tripping"}, "wob": {"rotary drilling", "slide drilling"}, "flow_out_pct": {"rotary drilling", "slide drilling", "circulating", "reaming"}}
 FLOOR = {"torque": 0.5, "rpm": 3.0, "flow_in": 15.0, "spp": 50.0, "hookload": 2.0, "wob": 0.5, "flow_out_pct": 2.0}
-TQ = {"kNm": 1.0, "Nm": 0.001, "ft-lbf": 0.0013558179}
+TQ = {"kNm": 1.0, "daNm": 0.01, "Nm": 0.001, "ft-lbf": 0.0013558179}
 UNIT_TABLES = {"wob": {"t": 1.0, "klbf": 0.45359237, "kN": 0.1019716}, "rpm": {"rpm": 1.0},
                "discharge": {"gpm": 1.0, "lpm": 0.2641720524, "m3/min": 264.1720524, "bbl/min": 42.0},
                "spp": {"psi": 1.0, "bar": 14.5037738, "kg/cm2": 14.2233433, "kPa": 0.1450377, "MPa": 145.0377377}}
@@ -254,7 +254,7 @@ def theil_sen(xs, ys):
 
 def extrapolate(rows, ops, cfg, horizon_min):
     tqf = TQ.get(cfg.get("torque_unit"))
-    drill = ("DRILLING_ROTARY", "DRILLING_SLIDE")
+    drill = ("DRILLING_ROTARY", "DRILLING_SLIDE", "DRILLING_UNKNOWN")
     if not rows or ops[-1] not in drill:
         return {"available": False, "reason": "Not drilling now - extrapolation is only made for the current drilling operation."}
     t_end = rows[-1]["t"]
@@ -511,10 +511,17 @@ def build(rows, ops, analysis, cfg, programme, records, offsets, history_by_dept
     if sec:
         for key, tbl, mkey in (("wob", "wob", "wob"), ("rpm", "rpm", "rpm"), ("discharge", "discharge", "flow_in"), ("spp", "spp", "spp")):
             env[mkey] = range_in(sec.get(key), UNIT_TABLES[tbl])
-    drill_idx = [i for i in range(len(rows)) if ops[i] in ("DRILLING_ROTARY", "DRILLING_SLIDE")]
+    drill_idx = [i for i in range(len(rows)) if ops[i] in ("DRILLING_ROTARY", "DRILLING_SLIDE", "DRILLING_UNKNOWN")]
     recent_d = [i for i in drill_idx if rows[i]["t"] >= (rows[drill_idx[-1]]["t"] - 1800 if drill_idx else 0)]
+    # rotary quantities (RPM, torque) only from rotary-drilling samples; slide samples would pull the average to ~0
+    recent_rot = [i for i in recent_d if ops[i] == "DRILLING_ROTARY"]
+    # the approved envelope is compared only while the rig is drilling (or stopped drilling < 15 min ago)
+    drilling_recent = bool(drill_idx) and bool(rows) and (rows[-1]["t"] - rows[drill_idx[-1]]["t"]) <= 900
     def cur_of(k, f=1.0):
-        return _mean([rows[i][k] * f for i in recent_d if rows[i].get(k) is not None])
+        idx = recent_rot if k in ("rpm", "torque") else recent_d
+        return _mean([rows[i][k] * f for i in idx if rows[i].get(k) is not None])
+    # a % change is shown only when the current value is a real working value (never against ~0)
+    PCT_FLOOR = {"wob": 0.5, "rpm": 5.0, "flow_in": 50.0, "spp": 50.0, "torque": 0.5}
     targets = []
     for key, lab, unit, f in (("wob", "WOB", "t", 1.0), ("rpm", "RPM", "rpm", 1.0), ("flow_in", "Flow", "gpm", 1.0), ("spp", "SPP", "psi", 1.0), ("torque", "Torque", "kNm", tqf)):
         if f is None:
@@ -526,7 +533,9 @@ def build(rows, ops, analysis, cfg, programme, records, offsets, history_by_dept
             lim = _num(cfg.get("torque_limit_knm"))
             r = {"min": None, "max": lim} if lim is not None else None
         status, opt = None, None
-        if cur is not None and r and (r.get("min") is not None or r.get("max") is not None):
+        if not drilling_recent:
+            status = "Not drilling - not evaluated"
+        elif cur is not None and r and (r.get("min") is not None or r.get("max") is not None):
             lo, hi = r.get("min"), r.get("max")
             status = "Below range" if lo is not None and cur < lo else "Above range" if hi is not None and cur > hi else "In range"
             opt = min(max(cur, lo if lo is not None else cur), hi if hi is not None else cur)
@@ -538,7 +547,7 @@ def build(rows, ops, analysis, cfg, programme, records, offsets, history_by_dept
                 lo, hi = r.get("min"), r.get("max")
                 out_share = 100.0 * sum(1 for v in vals if (lo is not None and v < lo) or (hi is not None and v > hi)) / len(vals)
         targets.append({"key": key, "label": lab, "unit": unit, "current": _r(cur, 1), "range": r, "status": status, "optimized": _r(opt, 1),
-                        "change_pct": _r(100 * (opt - cur) / cur, 0) if opt is not None and cur else None, "outside_pct": _r(out_share, 0),
+                        "change_pct": _r(100 * (opt - cur) / cur, 0) if opt is not None and cur is not None and abs(cur) >= PCT_FLOOR.get(key, 1.0) else None, "outside_pct": _r(out_share, 0),
                         "source": "approved programme range" if key != "torque" else "configured torque limit"})
     opps = []
     for t in targets:
@@ -584,8 +593,11 @@ def build(rows, ops, analysis, cfg, programme, records, offsets, history_by_dept
     w_win = (wb or {}).get("window") or {}
     fg, fmn = w_win.get("fg_sg"), _num(cfg.get("frac_margin_min_sg"))
     cons.append({"label": "ECD", "unit": "sg", "current": w_cur.get("ecd_sg"), "limit": _r(fg - fmn, 2) if fg is not None and fmn is not None else None, "rule": "≤ FG − margin"})
-    spl = _num(cfg.get("spp_limit_psi")) or ((env.get("spp") or {}).get("max"))
-    cons.append({"label": "SPP", "unit": "psi", "current": _r(latest.get("spp"), 0), "limit": spl, "rule": "≤ limit"})
+    # only an APPROVED limit is a limit; the programme's planned maximum is shown for reference, never judged as "Exceeded"
+    spl = _num(cfg.get("spp_limit_psi"))
+    spp_plan = (env.get("spp") or {}).get("max")
+    cons.append({"label": "SPP", "unit": "psi", "current": _r(latest.get("spp"), 0), "limit": spl, "rule": "≤ limit",
+                 "planned_max": _r(spp_plan, 0), "note": None if spl is not None else ("planned max (GTO), not an approved limit" if spp_plan is not None else None)})
     cons.append({"label": "Torque", "unit": "kNm", "current": _r(latest["torque"] * tqf, 1) if tqf and latest.get("torque") is not None else None, "limit": _num(cfg.get("torque_limit_knm")), "rule": "≤ limit"})
     cons.append({"label": "Hook load", "unit": "t", "current": _r(latest.get("hookload"), 1), "limit": _num(cfg.get("hookload_limit_t")), "rule": "≤ limit"})
     cons.append({"label": "Drag", "unit": "t", "current": td.get("drag_t"), "limit": dl, "rule": "≤ limit"})

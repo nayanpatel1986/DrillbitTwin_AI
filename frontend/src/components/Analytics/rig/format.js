@@ -38,6 +38,7 @@ export const tickTime = (ms, spanMs) => new Date(ms).toLocaleString([], withTz(s
 
 export const OP_COLORS = {
     DRILLING_ROTARY: '#3b82f6',
+    DRILLING_UNKNOWN: '#5b8def',
     DRILLING_SLIDE: '#7aa7f7',
     CONNECTION: '#e0a53a',
     TRIP_IN: '#a78bfa',

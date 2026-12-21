@@ -219,7 +219,7 @@ function Optim({ data, u }) {
             </Panel>
             <Panel title="Constraint Monitor">
                 <table className="pi-table pi-num-table"><thead><tr><th>Parameter</th><th>Current</th><th>Limit</th><th>Status</th></tr></thead><tbody>
-                    {o.constraints.map(c => <tr key={c.label}><td>{c.label} ({c.unit})</td><td>{fmt(c.current, c.unit === 'sg' ? 2 : c.unit === 'psi' ? 0 : 1)}</td><td title={c.rule}>{isNum(c.limit) ? `≤ ${fmt(c.limit, c.unit === 'sg' ? 2 : c.unit === 'psi' ? 0 : 1)}${c.rule?.includes('rating') ? ' (rating)' : ''}` : '--'}</td>
+                    {o.constraints.map(c => <tr key={c.label}><td>{c.label} ({c.unit})</td><td>{fmt(c.current, c.unit === 'sg' ? 2 : c.unit === 'psi' ? 0 : 1)}</td><td title={c.rule}>{isNum(c.limit) ? `≤ ${fmt(c.limit, c.unit === 'sg' ? 2 : c.unit === 'psi' ? 0 : 1)}${c.rule?.includes('rating') ? ' (rating)' : ''}` : isNum(c.planned_max) ? <span className="tx-muted" title={c.note}>plan ≤ {fmt(c.planned_max, 0)} (not a limit)</span> : '--'}</td>
                         <td className={`tx-${c.status === 'OK' ? 'ok' : c.status === 'Exceeded' ? 'bad' : 'muted'}`}>{c.status === 'OK' ? <CheckCircle2 size={14} /> : c.status === 'Exceeded' ? <AlertTriangle size={14} /> : null} {c.status}</td></tr>)}
                 </tbody></table>
             </Panel>

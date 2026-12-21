@@ -25,8 +25,8 @@
   border-color: rgba(56,189,248,0.35) !important;
   box-shadow: inset 0 1px 0 rgba(255,255,255,0.05), 0 0 14px rgba(56,189,248,0.14);
 }
-/* bigger, glowing numbers */
-.viewer-twin-grid .vt-card .tabular-nums { text-shadow: 0 0 12px currentColor; }
+/* numbers: sharp, no glow (same look as Rig Overview) */
+.viewer-twin-grid .vt-card .tabular-nums { text-shadow: none; }
 
 /* Larger text on the DrillBit Twin page (readability). Layout, colours and panel positions unchanged. */
 .viewer-twin-grid .vt-card .text-\[8px\]  { font-size: 11px !important; line-height: 1.25; }

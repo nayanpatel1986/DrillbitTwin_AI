@@ -44,7 +44,7 @@ export function setAnalyticsRange(next) {
     try { window.sessionStorage.setItem(ANALYTICS_RANGE_KEY, JSON.stringify(next)); } catch { /* optional UI persistence */ }
     rangeListeners.forEach(listener => listener(next));
     notifyHistoryListeners({ trend: analyticsCache.trend, status: analyticsCache.historyStatus });
-    ensureSharedHistoryService();
+    if (historyListeners.size) ensureSharedHistoryService();
 }
 export function useAnalyticsRange() {
     const [range, setRange] = useState(selectedRange);
@@ -107,7 +107,7 @@ export function useAnalyticsHistoryStatus() {
     useEffect(() => {
         const listener = (result) => setStatus(result.status);
         historyListeners.add(listener);
-        return () => historyListeners.delete(listener);
+        return () => { historyListeners.delete(listener); window.setTimeout(stopSharedHistoryWhenUnused, 0); };
     }, []);
     return status;
 }
@@ -186,6 +186,13 @@ function notifyHistoryListeners(result) {
 
 // Start once for the browser session and intentionally do not stop on route
 // changes. The historian is the source of the selected history buffer.
+function stopSharedHistoryWhenUnused() {
+    if (!historyListeners.size && historyRefreshTimer) {
+        window.clearInterval(historyRefreshTimer);
+        historyRefreshTimer = null;
+    }
+}
+
 function ensureSharedHistoryService() {
     const load = () => refreshSharedHistory().then((result) => {
         notifyHistoryListeners(result);
@@ -256,6 +263,7 @@ export default function useAnalyticsData() {
         return () => {
             active = false;
             historyListeners.delete(listener);
+            window.setTimeout(stopSharedHistoryWhenUnused, 0);   // stop the 30 s refresh when no analytics view is open
         };
     }, [range]);
 

@@ -1,11 +1,13 @@
 // Engineering conversions belong to backend/services/telemetry_contract.py.
+import { serverNow } from './clock.js';
 export const numeric = value => value == null || value === '' || typeof value === 'boolean'
     ? null : Number.isFinite(Number(value)) ? Number(value) : null;
 export const formatReading = (value, digits = 1) => numeric(value) == null ? '--' : numeric(value).toFixed(digits);
 
+// Rig activity codes as sent by this rig's PLC (DAQ-10 register 1278, confirmed by the rig on 2026-12-02).
 export const CONFIRMED_ACTIVITY_CODES = Object.freeze({
-    0: { code: 'DRILLING', label: 'Drilling' },
-    1: { code: 'TRIP_IN', label: 'Trip In' },
+    0: { code: 'TRIP_IN', label: 'Trip In' },
+    1: { code: 'DRILLING', label: 'Drilling' },
     2: { code: 'TRIP_OUT', label: 'Trip Out' },
 });
 export const CONFIRMED_SLIPS_CODES = Object.freeze({
@@ -26,7 +28,7 @@ export function slipsState(raw) {
         : { code: 'UNKNOWN', rawCode, label: rawCode == null ? 'Unknown' : `Unknown (${rawCode})` };
 }
 
-export function fieldQuality(source, key, now = Date.now()) {
+export function fieldQuality(source, key, now = serverNow()) {
     if (source?._stale) return 'STALE';
     const status = source?._quality?.[key];
     if (status) {
@@ -39,7 +41,7 @@ export function fieldQuality(source, key, now = Date.now()) {
     return numeric(source[key]) == null ? 'INVALID' : 'LIVE';
 }
 
-export function availableTelemetry(source, now = Date.now()) {
+export function availableTelemetry(source, now = serverNow()) {
     if (!source) return null;
     const next = { ...source, _quality: { ...(source._quality || {}) } };
     for (const [key, value] of Object.entries(source)) {

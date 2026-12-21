@@ -33,7 +33,7 @@ from services.programme_schema import range_in, section_at
 PSI_MPA = 0.00689476
 PSI_BAR = 0.0689476
 GPM_LPM = 3.78541
-TQ = {"kNm": 1.0, "Nm": 0.001, "ft-lbf": 0.0013558179}
+TQ = {"kNm": 1.0, "daNm": 0.01, "Nm": 0.001, "ft-lbf": 0.0013558179}
 UNIT_TABLES = {"wob": {"t": 1.0, "klbf": 0.45359237, "kN": 0.1019716}, "rpm": {"rpm": 1.0},
                "discharge": {"gpm": 1.0, "lpm": 0.2641720524, "m3/min": 264.1720524, "bbl/min": 42.0},
                "spp": {"psi": 1.0, "bar": 14.5037738, "kg/cm2": 14.2233433, "kPa": 0.1450377, "MPa": 145.0377377}}
@@ -485,7 +485,10 @@ def build(rows, ops, analysis, records, programme, cfg, anomaly, hr, wave, offse
                                 ("spp", "SPP", "psi", cur["spp"]), ("torque", "Torque", "kNm", cur["torque_knm"]), ("rop", "ROP (on-bottom, 30 min)", "m/hr", cur["rop_on_bottom_30"])):
         r = env.get(key)
         lo, hi = (r or {}).get("min"), (r or {}).get("max")
-        st = ("No data" if val is None else "No approved range" if (lo is None and hi is None)
+        # approved ranges apply to drilling: not judged when the last drilling was more than 15 min ago
+        not_drilling = key != "rop" and (cur.get("last_drill_t") is None or (rows and rows[-1]["t"] - cur["last_drill_t"] > 900))
+        st = ("Not drilling" if not_drilling and val is not None and (lo is not None or hi is not None) else
+              "No data" if val is None else "No approved range" if (lo is None and hi is None)
               else "Below" if lo is not None and val < lo else "Above" if hi is not None and val > hi else "In range")
         road.append({"key": key, "label": lab, "unit": unit, "current": val, "min": lo, "max": hi, "status": st,
                      "source": (r or {}).get("source") or ("approved programme range" if r else None)})

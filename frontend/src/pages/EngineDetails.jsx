@@ -2,44 +2,62 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ChevronDown, ChevronLeft, ChevronsDown, ChevronsUp, Clock3, Minus, Plus, Ruler, Settings, Trash2, X } from 'lucide-react';
-import { getRigData, getRigHistory, getRigHistoryRange } from '../api';
+import { getRigData, getRigHistory, getRigHistoryRange, getPowerPlantSeries } from '../api';
 import { getStoredRole } from '../auth';
+import GeneratorAnalytics, { GeneratorSelector } from './GeneratorAnalytics';
 
 function extractEngineData(id, rawData) {
+    // Each power pack publishes under its own slot (gs1..gs4), written by the edge server from
+    // that controller alone. The flat PP<n>_ names below are kept as a fallback for a rig whose
+    // generator data still arrives that way.
+    const slot = rawData?.[`gs${id}`] || null;
     const prefix = `PP${id}_`;
-    const data = {
-        RPM: rawData?.[`${prefix}RPM`] ?? 0,
-        OilPressure: rawData?.[`${prefix}OilPressure`] ?? 0,
-        CoolantTemp: rawData?.[`${prefix}CoolantTemp`] ?? 0,
-        ExhaustTemp: rawData?.[`${prefix}ExhaustTemp`] ?? 0,
-        OilTemperature: rawData?.[`${prefix}OilTemperature`] ?? 0,
-        FuelRate: rawData?.[`${prefix}FuelRate`] ?? 0,
-        RunHours: rawData?.[`${prefix}RunHours`] ?? 0,
-        LoadPercent: rawData?.[`${prefix}LoadPercent`] ?? 0,
-        InstFuelCons: rawData?.[`${prefix}InstFuelCons`] ?? 0,
-        TotalFuelCons: rawData?.[`${prefix}TotalFuelCons`] ?? 0,
-        TotalPercentKW: rawData?.[`${prefix}TotalPercentKW`] ?? 0,
-        kWOutput: rawData?.[`${prefix}kWOutput`] ?? 0,
-        TotalReactivePow: rawData?.[`${prefix}TotalReactivePow`] ?? 0,
-        OverallPowerFact: rawData?.[`${prefix}OverallPowerFact`] ?? 0,
-        PedalPosition: rawData?.[`${prefix}PedalPosition`] ?? 0,
-        FuelPressure: rawData?.[`${prefix}FuelPressure`] ?? 0,
-        FuelTemp: rawData?.[`${prefix}FuelTemp`] ?? 0,
-        BatteryVoltage: rawData?.[`${prefix}BatteryVoltage`] ?? 0,
-        CoolantLevel: rawData?.[`${prefix}CoolantLevel`] ?? 0,
+    const fromSlot = (slotKey, flatKey) => {
+        const value = slot ? slot[slotKey] : undefined;
+        if (value !== undefined && value !== null) return value;
+        return rawData?.[`${prefix}${flatKey}`] ?? null;
     };
-
+    const data = {
+        RPM: fromSlot('speed', 'RPM'),
+        OilPressure: fromSlot('oil_pressure_kpa', 'OilPressure'),
+        CoolantTemp: fromSlot('coolant_temp', 'CoolantTemp'),
+        ExhaustTemp: fromSlot('exhaust_temp', 'ExhaustTemp'),
+        OilTemperature: fromSlot('oil_temp', 'OilTemperature'),
+        FuelRate: fromSlot('fuel_rate', 'FuelRate'),
+        RunHours: fromSlot('run_hours', 'RunHours'),
+        LoadPercent: fromSlot('load_percent', 'LoadPercent'),
+        InstFuelCons: fromSlot('fuel_rate', 'InstFuelCons'),
+        TotalFuelCons: fromSlot('fuel_consumption', 'TotalFuelCons'),
+        TotalPercentKW: fromSlot('load_percent', 'TotalPercentKW'),
+        kWOutput: fromSlot('active_power_in_use', 'kWOutput'),
+        TotalReactivePow: fromSlot('react_power_in_use', 'TotalReactivePow'),
+        OverallPowerFact: fromSlot('power_factor', 'OverallPowerFact'),
+        PedalPosition: rawData?.[`${prefix}PedalPosition`] ?? null,
+        FuelPressure: rawData?.[`${prefix}FuelPressure`] ?? null,
+        FuelTemp: rawData?.[`${prefix}FuelTemp`] ?? null,
+        BatteryVoltage: fromSlot('battery_voltage', 'BatteryVoltage'),
+        CoolantLevel: rawData?.[`${prefix}CoolantLevel`] ?? null,   // not on the CAT register set
+        FuelLevel: fromSlot('fuel_level', 'FuelLevel'),
+        _state: slot?._state ?? null,
+        _state_label: slot?._state_label ?? null,
+        _why: slot?._why ?? null,
+        _connected: slot?._connected ?? null,
+    };
     if (id === '1') {
-        data.RPM = data.RPM || rawData?.RPM || 0;
-        data.LoadPercent = data.LoadPercent || rawData?.LoadPercent || 0;
-        data.FuelRate = data.FuelRate || rawData?.FuelRate || 0;
-        data.OilPressure = data.OilPressure || rawData?.OilPressure || 0;
-        data.CoolantTemp = data.CoolantTemp || rawData?.CoolantTemp || 0;
+        // Rigs that publish a single unprefixed engine fall back to those names. A channel that is
+        // absent stays absent: defaulting it to zero would show an unconfigured sensor as a
+        // measured zero.
+        const fallback = (current, key) => (current ?? rawData?.[key] ?? null);
+        data.RPM = fallback(data.RPM, 'RPM');
+        data.LoadPercent = fallback(data.LoadPercent, 'LoadPercent');
+        data.FuelRate = fallback(data.FuelRate, 'FuelRate');
+        data.OilPressure = fallback(data.OilPressure, 'OilPressure');
+        data.CoolantTemp = fallback(data.CoolantTemp, 'CoolantTemp');
     }
 
-    if (!data.kWOutput && data.TotalPercentKW) {
-        data.kWOutput = data.TotalPercentKW * 11;
-    }
+    // Active power is read from the controller. It was previously estimated as load percentage
+    // times eleven when no power channel was present, which produced a kW figure that no
+    // instrument had measured and that no rating supported.
 
     return data;
 }
@@ -63,14 +81,14 @@ const ENGINE_TREND_DEFAULT = {
     pens: [
         { key: 'rpm', label: 'Engine RPM (rpm)', shortLabel: 'RPM', unit: 'rpm', color: '#38bdf8', min: 0, max: 2000 },
         { key: 'coolant', label: 'Coolant Temp (C)', shortLabel: 'C', unit: 'C', color: '#f97316', min: 0, max: 120 },
-        { key: 'oilPressure', label: 'Oil Pressure (bar)', shortLabel: 'BAR', unit: 'bar', color: '#fbbf24', min: 0, max: 10 },
+        { key: 'oilPressure', label: 'Oil Pressure (kPa)', shortLabel: 'kPa', unit: 'kPa', color: '#fbbf24', min: 0, max: 800 },
     ],
 };
 
 const ENGINE_TREND_OPTIONS = [
     { key: 'rpm', label: 'Engine RPM (rpm)', unit: 'rpm', min: 0, max: 2000 },
     { key: 'coolant', label: 'Coolant Temp (C)', unit: 'C', min: 0, max: 120 },
-    { key: 'oilPressure', label: 'Oil Pressure (bar)', unit: 'bar', min: 0, max: 10 },
+    { key: 'oilPressure', label: 'Oil Pressure (kPa)', unit: 'kPa', min: 0, max: 800 },
 ];
 
 const ENGINE_CARD_STYLES = {
@@ -79,10 +97,12 @@ const ENGINE_CARD_STYLES = {
     pedal: { color: '#b26bff', progressBg: 'rgba(178,107,255,0.18)', max: 100 },
     fuelRate: { color: '#34d3eb', progressBg: 'rgba(52,211,235,0.18)', max: 120 },
     fuelPressure: { color: '#49b8ff', progressBg: 'rgba(73,184,255,0.18)', max: 20 },
+    fuelLevel: { color: '#49b8ff', progressBg: 'rgba(73,184,255,0.18)', max: 100 },
+    oilTemp: { color: '#fb923c', progressBg: 'rgba(251,146,60,0.18)', max: 150 },
     fuelTemp: { color: '#ff7a1a', progressBg: 'rgba(255,122,26,0.18)', max: 120 },
     totalFuel: { color: '#a78bfa', progressBg: 'rgba(167,139,250,0.18)', max: 10000 },
     battery: { color: '#53e27d', progressBg: 'rgba(83,226,125,0.18)', max: 32 },
-    oilPressure: { color: '#ffc533', progressBg: 'rgba(255,197,51,0.18)', max: 10 },
+    oilPressure: { color: '#ffc533', progressBg: 'rgba(255,197,51,0.18)', max: 800 },
     coolant: { color: '#ff8b3d', progressBg: 'rgba(255,139,61,0.18)', max: 120 },
     coolantLevel: { color: '#36d7ef', progressBg: 'rgba(54,215,239,0.18)', max: 100 },
 };
@@ -90,9 +110,10 @@ const ENGINE_CARD_STYLES = {
 function formatHistory(id, history) {
     return (history || []).slice(-24).map((item) => {
         const dt = new Date(item.time);
-        const rawRpm = Number(item[`PP${id}_RPM`] || 0);
-        const rawCoolant = Number(item[`PP${id}_CoolantTemp`] || 0);
-        const rawOilPressure = Number(item[`PP${id}_OilPressure`] || 0);
+        // Rows come from this generator's own device, so the values need no slot prefix.
+        const rawRpm = Number(item.speed ?? item[`PP${id}_RPM`] ?? 0);
+        const rawCoolant = Number(item.coolant_temp ?? item[`PP${id}_CoolantTemp`] ?? 0);
+        const rawOilPressure = Number(item.oil_pressure_kpa ?? item[`PP${id}_OilPressure`] ?? 0);
         return {
             timestamp: item.time,
             time: dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
@@ -108,7 +129,7 @@ function formatHistory(id, history) {
             rawOilPressure,
             rpmScaled: Math.max(0, Math.min(100, (rawRpm / 2000) * 100)),
             coolantScaled: Math.max(0, Math.min(100, (rawCoolant / 120) * 100)),
-            oilPressureScaled: Math.max(0, Math.min(100, (rawOilPressure / 10) * 100)),
+            oilPressureScaled: Math.max(0, Math.min(100, (rawOilPressure / 800) * 100)),
         };
     });
 }
@@ -138,35 +159,8 @@ function getRangeDurationMs(selectedRange, customStart, customEnd) {
     return rangeMap[selectedRange] || 5 * 60 * 1000;
 }
 
-function buildFallbackHistory(engineData, selectedRange, customStart, customEnd) {
-    const now = Date.now();
-    const durationMs = getRangeDurationMs(selectedRange, customStart, customEnd);
-    const points = 7;
-    const rawRpm = Number(engineData?.RPM || 0);
-    const rawCoolant = Number(engineData?.CoolantTemp || 0);
-    const rawOilPressure = Number(engineData?.OilPressure || 0);
-
-    return Array.from({ length: points }, (_, index) => {
-        const pointTime = new Date(now - durationMs + (durationMs * index) / (points - 1));
-        return {
-            timestamp: pointTime.toISOString(),
-            time: pointTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-            timeWithDate: pointTime.toLocaleString([], {
-                day: '2-digit',
-                month: 'short',
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-            }),
-            rawRpm,
-            rawCoolant,
-            rawOilPressure,
-            rpmScaled: Math.max(0, Math.min(100, (rawRpm / 2000) * 100)),
-            coolantScaled: Math.max(0, Math.min(100, (rawCoolant / 120) * 100)),
-            oilPressureScaled: Math.max(0, Math.min(100, (rawOilPressure / 10) * 100)),
-        };
-    });
-}
+// A chart with no recorded history stays empty. Drawing a flat line across the window from the
+// current reading would show hours of data that was never recorded.
 
 function MiniSummary({ label, value, unit, tone = 'text-cyan-300' }) {
     return (
@@ -311,7 +305,7 @@ function EngineTrendTooltip({ active, payload, label, showDate }) {
     const rows = [
         { key: 'rpm', color: '#38bdf8', name: 'Engine RPM', value: Number(point?.rawRpm || 0), unit: 'rpm', precision: 0 },
         { key: 'coolant', color: '#f97316', name: 'Coolant Temp', value: Number(point?.rawCoolant || 0), unit: 'C', precision: 1 },
-        { key: 'oilPressure', color: '#fbbf24', name: 'Oil Pressure', value: Number(point?.rawOilPressure || 0), unit: 'bar', precision: 1 },
+        { key: 'oilPressure', color: '#fbbf24', name: 'Oil Pressure', value: Number(point?.rawOilPressure || 0), unit: 'kPa', precision: 0 },
     ];
 
     return (
@@ -546,19 +540,21 @@ export default function EngineDetails() {
     const [showCustomInputs, setShowCustomInputs] = useState(false);
     const [trendConfig, setTrendConfig] = useState(ENGINE_TREND_DEFAULT);
     const [settingsOpen, setSettingsOpen] = useState(false);
-    const displayHistoryData = useMemo(() => {
-        if (historyData.length > 1) return historyData;
-        return buildFallbackHistory(engineData, selectedRange, customStart, customEnd);
-    }, [historyData, engineData, selectedRange, customStart, customEnd]);
+    const displayHistoryData = historyData;
 
     useEffect(() => {
         const fetchData = async () => {
             const rawData = await getRigData();
             setEngineData(extractEngineData(id, rawData || {}));
 
-            const history = selectedRange === 'custom' && customStart && customEnd
-                ? await getRigHistoryRange(new Date(customStart).toISOString(), new Date(customEnd).toISOString())
-                : await getRigHistory(selectedRange);
+            // Per-generator history first: the shared history endpoint merges all four controllers,
+            // which publish the same field names, so it cannot separate them.
+            let history = await getPowerPlantSeries(`gs${id}`, selectedRange === 'custom' ? '-1h' : selectedRange);
+            if (!history.length) {
+                history = selectedRange === 'custom' && customStart && customEnd
+                    ? await getRigHistoryRange(new Date(customStart).toISOString(), new Date(customEnd).toISOString())
+                    : await getRigHistory(selectedRange);
+            }
             setHistoryData(formatHistory(id, history));
         };
 
@@ -567,26 +563,37 @@ export default function EngineDetails() {
         return () => clearInterval(interval);
     }, [id, selectedRange, customStart, customEnd]);
 
-    const isOnline = (engineData.RPM || 0) > 0 || (engineData.LoadPercent || 0) > 0;
-    const healthScore = useMemo(() => {
-        if (!isOnline) return 0;
-        return Math.max(72, Math.min(99, 100 - (engineData.CoolantTemp || 0) / 6));
-    }, [engineData.CoolantTemp, isOnline]);
+    // The edge server decides the operating state; this page reports it rather than deciding again.
+    const engineState = engineData._state || null;
+    const isOnline = engineState
+        ? ['running_loaded', 'running_low_load', 'running_unloaded'].includes(engineState)
+        : (Number(engineData.RPM) || 0) > 0 || (Number(engineData.LoadPercent) || 0) > 0;
+    // There is no health model for these sets: no manufacturer limits, no baseline and no fault
+    // codes are configured, so no score is shown rather than one derived from coolant temperature.
+    const healthScore = null;
 
     const accent = isOnline ? '#22c55e' : '#f97316';
     const accentClass = isOnline ? 'text-emerald-400' : 'text-orange-400';
+    // A channel the controller does not report shows as "--". Rendering it as 0 would read as a
+    // measured zero: a fuel rate of nought, an oil pressure of nought.
+    const reading = (value, digits) => {
+        const parsed = Number(value);
+        return value === null || value === undefined || !Number.isFinite(parsed) ? '--' : parsed.toFixed(digits);
+    };
     const metricCards = [
-        { key: 'rpm', label: 'Engine Speed', value: (engineData.RPM || 0).toFixed(0), unit: 'RPM' },
-        { key: 'load', label: 'Engine Load', value: (engineData.LoadPercent || 0).toFixed(0), unit: '%' },
-        { key: 'pedal', label: 'Accel Pedal', value: (engineData.PedalPosition || 0).toFixed(0), unit: '%' },
-        { key: 'fuelRate', label: 'Fuel Rate', value: (engineData.FuelRate || 0).toFixed(1), unit: 'L/h' },
-        { key: 'fuelPressure', label: 'Fuel Pressure', value: (engineData.FuelPressure || 0).toFixed(1), unit: 'bar' },
-        { key: 'fuelTemp', label: 'Fuel Temp', value: (engineData.FuelTemp || 0).toFixed(0), unit: 'C' },
-        { key: 'totalFuel', label: 'Total Fuel Used', value: (engineData.TotalFuelCons || 0).toFixed(1), unit: 'L' },
-        { key: 'battery', label: 'Battery Voltage', value: (engineData.BatteryVoltage || 0).toFixed(1), unit: 'V' },
-        { key: 'oilPressure', label: 'Oil Pressure', value: (engineData.OilPressure || 0).toFixed(1), unit: 'bar' },
-        { key: 'coolant', label: 'Coolant Temp', value: (engineData.CoolantTemp || 0).toFixed(0), unit: 'C' },
-        { key: 'coolantLevel', label: 'Coolant Level', value: (engineData.CoolantLevel || 0).toFixed(0), unit: '%' },
+        { key: 'rpm', label: 'Engine Speed', value: reading(engineData.RPM, 0), unit: 'RPM' },
+        { key: 'load', label: 'Engine Load', value: reading(engineData.LoadPercent, 0), unit: '%' },
+        { key: 'pedal', label: 'Accel Pedal', value: reading(engineData.PedalPosition, 0), unit: '%' },
+        { key: 'fuelRate', label: 'Fuel Rate', value: reading(engineData.FuelRate, 1), unit: 'L/h' },
+        { key: 'fuelLevel', label: 'Fuel Level', value: reading(engineData.FuelLevel, 0), unit: '%' },
+        { key: 'fuelTemp', label: 'Fuel Temp', value: reading(engineData.FuelTemp, 0), unit: 'C' },
+        { key: 'totalFuel', label: 'Total Fuel Used', value: reading(engineData.TotalFuelCons, 1), unit: 'L' },
+        { key: 'battery', label: 'Battery Voltage', value: reading(engineData.BatteryVoltage, 1), unit: 'V' },
+        // The CAT EMCP 4.4 reports oil pressure in kPa, which is what is stored and shown.
+        { key: 'oilPressure', label: 'Oil Pressure', value: reading(engineData.OilPressure, 0), unit: 'kPa' },
+        { key: 'oilTemp', label: 'Oil Temp', value: reading(engineData.OilTemperature, 0), unit: 'C' },
+        { key: 'coolant', label: 'Coolant Temp', value: reading(engineData.CoolantTemp, 0), unit: 'C' },
+        { key: 'coolantLevel', label: 'Coolant Level', value: reading(engineData.CoolantLevel, 0), unit: '%' },
     ];
 
     return (
@@ -604,22 +611,23 @@ export default function EngineDetails() {
                         <div className="text-[9px] font-black uppercase tracking-[0.18em] text-cyan-400">Power Pack Detail</div>
                         <h1 className="text-xl font-black leading-tight tracking-tight text-white">Power Pack {id}</h1>
                     </div>
+                    <GeneratorSelector current={id} />
                     <div className="ml-2 flex items-center gap-2">
                         <span
                             className="h-2.5 w-2.5 shrink-0 rounded-full"
                             style={{ backgroundColor: accent, boxShadow: `0 0 12px ${accent}` }}
                         />
                         <span className={`text-xs font-black uppercase tracking-[0.16em] ${accentClass}`}>
-                            {isOnline ? 'Running' : 'Standby'}
+                            {engineData._state_label || (isOnline ? 'Running' : 'Standby')}
                         </span>
                     </div>
                 </div>
 
                 <div className="flex gap-2 shrink-0">
                     <MiniSummary label="Active Power" value={(engineData.kWOutput || 0).toFixed(0)} unit="kW" tone="text-sky-300" />
-                    <MiniSummary label="Load" value={(engineData.LoadPercent || 0).toFixed(1)} unit="%" tone="text-amber-300" />
-                    <MiniSummary label="Runtime" value={(engineData.RunHours || 0).toFixed(1)} unit="hrs" tone="text-violet-300" />
-                    <MiniSummary label="Health" value={healthScore.toFixed(0)} unit="%" tone={accentClass} />
+                    <MiniSummary label="Load" value={reading(engineData.LoadPercent, 1)} unit="%" tone="text-amber-300" />
+                    <MiniSummary label="Runtime" value={reading(engineData.RunHours, 1)} unit="hrs" tone="text-violet-300" />
+                    <MiniSummary label="Health" value={healthScore === null ? '--' : healthScore.toFixed(0)} unit={healthScore === null ? '' : '%'} tone={accentClass} />
                 </div>
             </div>
 
@@ -627,7 +635,8 @@ export default function EngineDetails() {
                 <div className="flex min-h-0 flex-col gap-2.5">
                     <div className="grid shrink-0 grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-4">
                         {metricCards.map((card) => {
-                            const style = ENGINE_CARD_STYLES[card.key];
+                            const style = ENGINE_CARD_STYLES[card.key]
+                                || { color: '#94a3b8', progressBg: 'rgba(148,163,184,0.18)', max: 100 };
                             return (
                                 <MetricStatCard
                                     key={card.key}
@@ -670,6 +679,8 @@ export default function EngineDetails() {
                     />
                 </div>
             </div>
+
+            <GeneratorAnalytics id={id} color={accent} />
 
             <TrendSettingsModal
                 open={settingsOpen}

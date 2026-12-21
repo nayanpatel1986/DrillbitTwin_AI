@@ -318,3 +318,22 @@
 .ra-nodata b { color: #ffd27a; }
 .ra-nodata button { margin-left: auto; background: #1e6fb5; color: #fff; border: 0; border-radius: 3px; padding: 3px 10px; cursor: pointer; font-size: 12px; }
 .ra-pill-btn { cursor: pointer; border: 0; font: inherit; } .ra-pill-btn:hover { filter: brightness(1.2); }
+
+/* sensor plausibility warnings + missing setup list */
+.ra-sensorwarn { margin: 6px 0; display: flex; flex-direction: column; gap: 4px; }
+.ra-sensorwarn > div { display: flex; align-items: flex-start; gap: 8px; padding: 7px 12px; border: 1px solid #F59E0B; border-left-width: 4px; border-radius: 6px; background: #2a1d06; color: #F8FAFC; font-size: 13px; line-height: 1.4; }
+.ra-sensorwarn svg { color: #F59E0B; flex: none; margin-top: 2px; }
+.ra-sensorwarn b { color: #FCD34D; white-space: nowrap; }
+.ra-missing { margin: 6px 0; border: 1px solid #374151; border-radius: 6px; background: #1F2937; }
+.ra-missing-head { width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 12px; background: none; border: 0; color: #CBD5E1; font-size: 13px; cursor: pointer; text-align: left; }
+.ra-missing-head b { color: #F8FAFC; }
+.ra-missing-head em { margin-left: auto; font-style: normal; color: #38BDF8; font-weight: 600; }
+.ra-missing .ra-table { margin: 0 12px 8px; width: calc(100% - 24px); }
+.ra-missing-go { display: inline-flex; align-items: center; gap: 5px; margin: 0 12px 10px; color: #38BDF8; font-size: 13px; }
+
+/* well period note (Phase 1) */
+.ra-wellnote { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; padding: 6px 10px; border-radius: 6px;
+  background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.35); color: #cbd5e1; font-size: 12px; }
+/* operational alert configuration */
+.ra-alerts-cfg td { vertical-align: top; font-size: 12px; } .ra-alerts-cfg input:not([type=checkbox]), .ra-alerts-cfg select { width: 100%; min-width: 90px; margin-bottom: 2px; }
+.ra-alerts-cfg td:last-child input { min-width: 180px; }

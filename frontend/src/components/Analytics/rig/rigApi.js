@@ -71,13 +71,18 @@ export function refreshSource() {
     return sourcePending;
 }
 
+// one 60 s source poll for the whole page, however many components use it
+let sourceTimer = null;
 export function useSource() {
     const [state, setState] = useState(sourceState);
     useEffect(() => {
         sourceListeners.add(setState);
         if (!sourceState.data) refreshSource();
-        const timer = window.setInterval(refreshSource, 60000);
-        return () => { sourceListeners.delete(setState); window.clearInterval(timer); };
+        if (!sourceTimer) sourceTimer = window.setInterval(refreshSource, 60000);
+        return () => {
+            sourceListeners.delete(setState);
+            if (!sourceListeners.size && sourceTimer) { window.clearInterval(sourceTimer); sourceTimer = null; }
+        };
     }, []);
     return state;
 }
@@ -117,6 +122,19 @@ function errorText(error) {
 
 const LIVE_REFRESH_MS = { '-15m': 15000, '-1h': 15000 };
 
+// Time (browser clock, s) a response arrived: with the server's served_at it gives the clock offset, so the age of
+// the data is judged at display time, not at the time the server computed the page.
+function stampRx(data) {
+    if (data && typeof data === 'object') { try { Object.defineProperty(data, '_rx', { value: Date.now() / 1000, enumerable: false, configurable: true }); } catch { /* frozen */ } }
+    return data;
+}
+/** Server-clock 'now' for a response (browser now corrected by the browser/server clock offset). */
+export function serverNow(data) {
+    const served = data?.served_at ?? data?.server_time;
+    const offset = data?._rx && served ? data._rx - served : 0;
+    return Date.now() / 1000 - offset;
+}
+
 export function useRigAnalytics() {
     const { src, sel, mode } = useEffective();
     const key = JSON.stringify([mode, sel.range, sel.start, sel.stop, sel.rig, sel.well]);
@@ -134,7 +152,7 @@ export function useRigAnalytics() {
             try {
                 let pending = inflight.get(key);
                 if (!pending) {
-                    pending = api.get('/analytics/drilling', { params: rangeParams(sel), timeout: 90000 }).then(r => r.data);
+                    pending = api.get('/analytics/drilling', { params: rangeParams(sel), timeout: 90000 }).then(r => stampRx(r.data));
                     inflight.set(key, pending);
                     pending.then(() => inflight.delete(key), () => inflight.delete(key));
                 }
@@ -175,7 +193,9 @@ function prefetchPages(fromPath, params, mode) {
     const base = { ...params };
     delete base.view;
     const sig = JSON.stringify([base, mode]);
-    if (Date.now() - (prefetched.get(sig) || 0) < 60000) return;
+    // once per rig / well / period in this browser session: timed reloads never prefetch again
+    // (each prefetch makes the server compute 6 other pages)
+    if (prefetched.has(sig)) return;
     prefetched.set(sig, Date.now());
     const jobs = PAGE_PATHS.filter(p => p !== fromPath).map(p => [p, base]);
     jobs.push(['/analytics/performance', { view: 'today', rig: base.rig || undefined, well: base.well || undefined }]);
@@ -184,7 +204,7 @@ function prefetchPages(fromPath, params, mode) {
             const key = JSON.stringify([p, prm, mode]);
             const hit = apiCache.get(key);
             if (hit && Date.now() - hit.at < 60000) return;
-            try { const { data } = await api.get(p, { params: prm, timeout: 90000 }); if (data?.source?.mode === undefined || data.source.mode === mode) cachePut(key, data); }
+            try { const data = stampRx((await api.get(p, { params: prm, timeout: 90000 })).data); if (data?.source?.mode === undefined || data.source.mode === mode) cachePut(key, data); }
             catch { /* prefetch is best effort */ }
         });
     });
@@ -200,7 +220,8 @@ export function useApiGet(path, params, deps = []) {
         let active = true;
         const hit = apiCache.get(ck);
         setState(s => ({ data: hit ? hit.data : (s.ck === ck ? s.data : null), loading: true, error: '', ck }));
-        api.get(path, { params, timeout: 90000 }).then(({ data }) => {
+        api.get(path, { params, timeout: 90000 }).then(({ data: raw }) => {
+            const data = stampRx(raw);
             cachePut(ck, data);
             if (active) setState({ data, loading: false, error: '', ck });
             prefetchPages(path, params || {}, mode);

@@ -2,10 +2,11 @@ import React, { Suspense, lazy, useEffect, useState } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation, Link } from 'react-router-dom'
 
 import WellManager from './components/WellManager'
+import HomeModuleNav from './components/HomeModuleNav'
 import ViewerTwin from './pages/ViewerTwin';
 
 import { clearAuthSession, getStoredRole, hasStoredToken, isAdmin, isOperator, isViewer, storeAuthSession } from './auth';
-import { loginUser } from './api';
+import { loginUser, whenNetworkQuiet } from './api';
 import ongcLogo from './assets/ongc_logo.png';
 
 function lazyWithPreload(factory) {
@@ -23,12 +24,17 @@ const HydraulicsMud = lazyWithPreload(() => import('./components/Analytics/rig/p
 const RigDataQuality = lazyWithPreload(() => import('./components/Analytics/rig/pages').then(m => ({ default: m.HealthPage })));
 const DrillstringOperations = lazyWithPreload(() => import('./components/Analytics/rig/pages').then(m => ({ default: m.DrillstringPage })));
 const DrillingTwin = lazyWithPreload(() => import('./pages/DrillingTwin'));
+const Cameras = lazyWithPreload(() => import('./pages/Cameras'));
+const DrillingOverviewPage = lazyWithPreload(() => import('./pages/DrillingOverview'));
 const EDR = lazyWithPreload(() => import('./pages/EDR'));
 const EdgeSyncPage = lazyWithPreload(() => import('./pages/EdgeSyncPage'));
 const EnergyDashboard = lazyWithPreload(() => import('./pages/EnergyDashboard'));
+const SpecializedServices = lazyWithPreload(() => import('./pages/SpecializedServices'));
+const EnerTwin = lazy(() => import('./pages/EnerTwin'));
 const GenSetHub = lazyWithPreload(() => import('./pages/GenSetHub'));
 const EngineDetails = lazyWithPreload(() => import('./pages/EngineDetails'));
 const Login = lazy(() => import('./pages/Login'));
+const Home = lazy(() => import('./pages/Home'));
 // Ask DrillBit Twin: read-only assistant, available on every page after sign-in
 const AskPanel = lazy(() => import('./components/Analytics/rig/AskPanel'));
 const MudPump = lazyWithPreload(() => import('./pages/MudPump'));
@@ -197,16 +203,21 @@ function App() {
     );
 }
 
-function AppShell({ role }) {
+function AppShell({ role, handleLogout }) {
     const location = useLocation();
+    const isHomePage = location.pathname === '/';
     const operatorOnly = isOperator(role);
     const viewerOnly = isViewer(role);
-    const defaultTwinPath = viewerOnly ? '/viewer-twin' : '/twin';
     const isViewerTwinPage = location.pathname === '/viewer-twin';
     const isTwinPage = location.pathname === '/twin' || location.pathname === '/viewer-twin' || location.pathname === '/';
     const isEdrPage  = location.pathname === '/edr';
+    const isDrillingOverviewPage = location.pathname === '/drilling-overview';
     const isScrollableMode = role === 'admin' || role === 'viewer';
-    const contentPaddingClass = isEdrPage
+    const contentPaddingClass = isHomePage
+        ? 'min-h-0 p-0 overflow-y-auto custom-scrollbar'
+        : isDrillingOverviewPage
+        ? 'min-h-0 p-0 overflow-hidden flex flex-col'      // full-bleed: the overview fills the whole area under the header
+        : isEdrPage
         ? (isScrollableMode ? 'p-0 overflow-y-auto custom-scrollbar flex flex-col' : 'min-h-0 overflow-hidden flex flex-col')
         : isTwinPage
             ? (isViewerTwinPage
@@ -216,16 +227,19 @@ function AppShell({ role }) {
 
     useEffect(() => {
         const warmApplicationPages = () => {
-            [
+            const pages = [
+                DrillingOverviewPage,      // first: also fetches its rig/equipment pictures, so the page opens complete
+                EDR,
                 AnalyticsHealth,
                 AnalyticsReports,
                 DrillingOverview,
                 DrillingPerformance,
+                RigAnalyticsConfiguration,
                 DrillingTwin,
-                EDR,
                 EdgeSyncPage,
                 EnergyDashboard,
                 GenSetHub,
+                Cameras,
                 EngineDetails,
                 MudPump,
                 Operation,
@@ -237,24 +251,48 @@ function AppShell({ role }) {
                 Users,
                 WellPage,
                 WellboreIntelligence,
-            ].forEach((page) => page.preload());
-            import('./components/Analytics/useAnalyticsData').then(({ warmAnalyticsHistory }) => warmAnalyticsHistory());
+            ];
+            // Warm routes without competing with the active page's first render or data requests.
+            let i = 0;
+            const idle = window.requestIdleCallback || ((cb) => window.setTimeout(cb, 200));
+            const next = () => {
+                if (cancelled || i >= pages.length) return;
+                if (document.hidden || navigator.connection?.saveData) {
+                    timer = window.setTimeout(() => idle(next), 2000);
+                    return;
+                }
+                // Prefer a quiet connection, but do not wait forever for continuously polling pages.
+                whenNetworkQuiet()
+                    .then(() => {
+                        if (cancelled) return;
+                        const page = pages[i++];
+                        return page.preload();
+                    })
+                    .catch(() => {}).finally(() => {
+                        if (!cancelled) timer = window.setTimeout(() => idle(next), 800);
+                    });
+            };
+            idle(next);
         };
-        const timer = window.setTimeout(warmApplicationPages, 250);
-        return () => window.clearTimeout(timer);
+        let cancelled = false;
+        let timer = window.setTimeout(warmApplicationPages, 2000);
+        return () => { cancelled = true; window.clearTimeout(timer); };
     }, []);
 
     return (
         <div className="rig-console-bg flex h-screen w-full text-white overflow-hidden">
             <main className="flex-1 flex flex-col overflow-hidden relative w-full">
-                <WellManager role={role} />
+                {!isHomePage && <><WellManager role={role} /><HomeModuleNav role={role} /></>}
                 <div className={`flex-1 ${contentPaddingClass}`}>
                     <Suspense fallback={<RouteFallback />}>
                         <Routes>
-                            <Route path="/" element={<Navigate to={`${defaultTwinPath}${location.search}`} replace />} />
-                            <Route path="/twin" element={<DrillingTwin key="hmi-twin" />} />
-                            {!operatorOnly && <Route path="/viewer-twin" element={<ViewerTwin key="viewer-twin" />} />}
+                            <Route path="/" element={<Home role={role} onLogout={handleLogout} />} />
+                            <Route path="/twin" element={viewerOnly ? <Navigate to="/drilling-overview" replace /> : <DrillingTwin key="hmi-twin" />} />
+                            {!operatorOnly && <Route path="/viewer-twin" element={viewerOnly ? <Navigate to="/drilling-overview" replace /> : <ViewerTwin key="viewer-twin" />} />}
+                            {!operatorOnly && <Route path="/drilling-overview" element={<DrillingOverviewPage />} />}
+                            {!operatorOnly && <Route path="/cameras" element={<Cameras />} />}
                             {!operatorOnly && <Route path="/operation" element={<Operation />} />}
+                            <Route path="/specialized/:kind" element={<SpecializedServices role={role} />} />
                             {!operatorOnly && <Route path="/analytics" element={<DrillingOverview />} />}
                             {!operatorOnly && <Route path="/analytics/drilling-performance" element={<DrillingPerformance />} />}
                             {!operatorOnly && <Route path="/analytics/operations-time" element={<OperationsTime />} />}
@@ -270,18 +308,20 @@ function AppShell({ role }) {
                             <Route path="/mud-pump/:pumpId" element={<MudPump />} />
                             <Route path="/mud-pump" element={<Navigate to="/mud-pump/1" replace />} />
                             {!operatorOnly && <Route path="/energy" element={<EnergyDashboard />} />}
+                            {!operatorOnly && <Route path="/enertwin/:uid?" element={<EnerTwin />} />}
                             {!operatorOnly && <Route path="/genset" element={<GenSetHub />} />}
                             {!operatorOnly && <Route path="/bop" element={<Navigate to="/operation?tab=bop" replace />} />}
                             {!operatorOnly && <Route path="/edr" element={<EDR />} />}
                             {!operatorOnly && <Route path="/sync" element={<EdgeSyncPage />} />}
                             {!operatorOnly && <Route path="/well" element={<WellPage />} />}
+                            {!operatorOnly && <Route path="/reports" element={<WellPage />} />}
                             {!operatorOnly && <Route path="/users" element={isAdmin(role) ? <Users /> : <Navigate to="/twin" replace />} />}
                             {!operatorOnly && <Route path="/engine/:id" element={<EngineDetails />} />}
-                            <Route path="*" element={<Navigate to={defaultTwinPath} replace />} />
+                            <Route path="*" element={<Navigate to="/" replace />} />
                         </Routes>
                     </Suspense>
                 </div>
-                <Suspense fallback={null}><AskPanel /></Suspense>
+                {!isHomePage && <Suspense fallback={null}><AskPanel /></Suspense>}
             </main>
         </div>
     );

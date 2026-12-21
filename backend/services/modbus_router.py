@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Header
+from services.telegraf_sync import is_generator_device, is_read_only_device
 from sqlalchemy.orm import Session
 from database import get_db
 from db_models import ModbusDevice, ModbusRegister, User
@@ -37,6 +38,22 @@ class WriteFloatRequest(BaseModel):
 
 # ── Safety Dependencies ───────────────────────────────────
 
+def deny_write_to_read_only_device(device):
+    """Monitored plant is read, never commanded.
+
+    Every write entry point passes through here, so neither a CAT EMCP 4.4 power pack nor the gas
+    blending skid can be written to, even by an administrator holding the safety PIN.
+    """
+    if is_read_only_device(device):
+        kind = ("a generator controller" if is_generator_device(device)
+                else "a gas blending skid controller")
+        raise HTTPException(
+            status_code=403,
+            detail=f"'{device.name}' is {kind} and is read-only. "
+                   "DrillBit Twin never writes to monitored plant.",
+        )
+
+
 async def require_safety_pin(x_safety_pin: Optional[str] = Header(None, alias="X-Safety-PIN")):
     return
 
@@ -53,6 +70,7 @@ async def write_coil(
     device = db.query(ModbusDevice).filter(ModbusDevice.id == payload.device_id).first()
     if not device:
         raise HTTPException(status_code=404, detail="Modbus Device not found")
+    deny_write_to_read_only_device(device)
     
     if not device.ip_address:
          raise HTTPException(status_code=400, detail="Device has no IP address configured")
@@ -87,6 +105,7 @@ async def write_register(
     device = db.query(ModbusDevice).filter(ModbusDevice.id == payload.device_id).first()
     if not device:
         raise HTTPException(status_code=404, detail="Modbus Device not found")
+    deny_write_to_read_only_device(device)
     
     if not device.ip_address:
          raise HTTPException(status_code=400, detail="Device has no IP address configured")
@@ -129,6 +148,7 @@ async def write_registers_bulk(
     device = db.query(ModbusDevice).filter(ModbusDevice.id == payload.device_id).first()
     if not device:
         raise HTTPException(status_code=404, detail="Modbus Device not found")
+    deny_write_to_read_only_device(device)
     
     if not device.ip_address:
          raise HTTPException(status_code=400, detail="Device has no IP address configured")
@@ -164,6 +184,7 @@ async def write_float(
     device = db.query(ModbusDevice).filter(ModbusDevice.id == payload.device_id).first()
     if not device:
         raise HTTPException(status_code=404, detail="Modbus Device not found")
+    deny_write_to_read_only_device(device)
     
     if not device.ip_address:
          raise HTTPException(status_code=400, detail="Device has no IP address configured")

@@ -127,8 +127,8 @@ def _edge_health() -> Dict[str, Any]:
         "components": [
             {"name": "Data freshness", "status": "good" if state == "LIVE" else "warning" if fresh else "stale",
              "score": None, "detail": f"{state}; per-tag timestamps, no synthetic quality score"},
-            {"name": "Collector / PLC link", "status": "good" if fresh else "poor",
-             "score": None, "detail": "Recent observations present" if fresh else "No fresh observations"},
+            {"name": "Collector / PLC link", "status": "unknown",
+             "score": None, "detail": "Connection state not independently verified; freshness is reported separately"},
             {"name": "Central sync", "status": "good" if sync_status.get("connected") else "warning",
              "score": None, "detail": "Connected" if sync_status.get("connected") else "Offline / buffering"}
         ],

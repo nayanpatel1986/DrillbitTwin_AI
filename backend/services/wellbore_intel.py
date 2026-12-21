@@ -314,14 +314,14 @@ def build(rows, ops, analysis, wb, records, programme, cfg, anomaly, now, simula
             res = hy.compute(st)
             sg = ann_segments(res)
             item.update({"ecd_sg": res.get("ecd_sg"), "apl_psi": res.get("annulus_loss_psi"), "va_mps": res.get("va_openhole_mps"),
-                         "cuttings_pct": res.get("cuttings_conc_pct") if ops[i] in ("DRILLING_ROTARY", "DRILLING_SLIDE") else None,
+                         "cuttings_pct": res.get("cuttings_conc_pct") if ops[i] in ("DRILLING_ROTARY", "DRILLING_SLIDE", "DRILLING_UNKNOWN") else None,
                          "rt": res.get("transport_ratio"), "model_spp": res.get("model_spp_psi")})
             if item["mw_sg"] is not None and pp is not None:
                 item["ob_sg"] = _r(item["mw_sg"] - pp)
             if fg is not None and res.get("ecd_sg") is not None and tv:
                 e_h = ecd_at(min(md_h, md_b or md_h), tv, item["mw_sg"], sg) if sg else None
                 item["fm_sg"] = _r(fg - (e_h if e_h is not None else res["ecd_sg"]))
-            if ops[i] in ("DRILLING_ROTARY", "DRILLING_SLIDE"):
+            if ops[i] in ("DRILLING_ROTARY", "DRILLING_SLIDE", "DRILLING_UNKNOWN"):
                 ci = cuttings_by_interval(res, st["cuttings"], r.get("rop"), r.get("flow_in"), st["hole_in"])
                 if ci:
                     heat_cols.append({"t": r["t"], "cells": ci})
@@ -362,7 +362,7 @@ def build(rows, ops, analysis, wb, records, programme, cfg, anomaly, now, simula
     unexplained = [e for e in events if e["status"] == "Indicator - verify"]
 
     # ---------------- hole cleaning (current)
-    drilling_now = (ops[-1] if ops else None) in ("DRILLING_ROTARY", "DRILLING_SLIDE")
+    drilling_now = (ops[-1] if ops else None) in ("DRILLING_ROTARY", "DRILLING_SLIDE", "DRILLING_UNKNOWN")
     last_drill = next((s for s in reversed(series) if s.get("cuttings_pct") is not None), None)
     rt_vals = [(s["t"], s["rt"]) for s in series if s.get("rt") is not None and s["t"] >= stop - 3600]
     rt_trend = None
@@ -398,7 +398,7 @@ def build(rows, ops, analysis, wb, records, programme, cfg, anomaly, now, simula
                                                                  if resid is not None and resid >= 0 else "Model exceeds measured SPP - review rheology, TFA or flow-meter inputs")}
     bit_share = cur.get("bit_hhp_pct") if pumping_now else None
     spp_pts = [{"md": s["bit_md"], "measured": s["spp"], "model": s["model_spp"]} for s in series if s.get("model_spp") is not None and s.get("spp") is not None]
-    drill_t = {r["t"] for r, o in zip(rows, ops) if o in ("DRILLING_ROTARY", "DRILLING_SLIDE")}
+    drill_t = {r["t"] for r, o in zip(rows, ops) if o in ("DRILLING_ROTARY", "DRILLING_SLIDE", "DRILLING_UNKNOWN")}
     rot_t = {r["t"] for r, o in zip(rows, ops) if o == "DRILLING_ROTARY"}
     spp_cond = lambda r: r["t"] in drill_t and (r.get("flow_in") or 0) > flow_on  # noqa: E731
     tq_cond = lambda r: r["t"] in rot_t  # noqa: E731

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { AreaChart, Area, LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, BarChart, Bar, Cell, PieChart, Pie, Legend, LabelList } from 'recharts';
 import { Flame, AlertTriangle, Zap, Target, X, RefreshCw, ChevronRight, Activity, Settings, ArrowDownCircle, MapPin } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { getRigData, peekRigData, getRigHistory, getRigHistoryRange, getModbusDevices, getPreference, setPreference, writeModbusCoil, writeModbusFloat } from '../api';
+import { getRigData, peekRigData, getRigHistory, getRigHistoryOrNull, getRigHistoryRange, getModbusDevices, getPreference, setPreference, writeModbusCoil, writeModbusFloat } from '../api';
 import RadialGauge from '../components/RadialGauge';
 import { availableTelemetry, formatReading, slipsState, withHistoryGaps } from '../telemetry';
 import { ResponsiveGridLayout } from 'react-grid-layout';
@@ -13,6 +13,8 @@ import { canAccessCalibration, getStoredRole, isViewer } from '../auth';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
 import './ViewerTwinPolish.css';
+import { serverNow } from '../clock';
+import { subscribeLive } from '../liveSocket';
 
 // Reusable Card component (dark glass panel with a lit title bar)
 const CARD_STYLE = {
@@ -378,10 +380,11 @@ export default function ViewerTwin() {
         catch { return {}; }
     });
     const [activeUnitMenu, setActiveUnitMenu] = useState(null);
-    const [realData, setRealData] = useState(() => viewerTwinCache.data || peekRigData());
-    const [history, setHistory] = useState(viewerTwinCache.history);
-    const [hookloadLiveTrend, setHookloadLiveTrend] = useState([]);
-    const [pressureLiveTrend, setPressureLiveTrend] = useState([]);
+    const [realData, setRealData] = useState(() => {
+        const a = viewerTwinCache.data, b = peekRigData();
+        const t = (d) => Date.parse(d?._time || d?._source_time || '') || 0;
+        return a && b ? (t(b) >= t(a) ? b : a) : (b || a);
+    });
     const [drillingTrendRange, setDrillingTrendRange] = useState('1h');
     const [trendSettingsOpen, setTrendSettingsOpen] = useState(false);
     const [customTrendStart, setCustomTrendStart] = useState('');
@@ -401,6 +404,7 @@ export default function ViewerTwin() {
     }, [visibleDrillingTrends]);
     const [daqTrendRegisters, setDaqTrendRegisters] = useState([]);
     const [selectedTrendHistory, setSelectedTrendHistory] = useState([]);
+    const trendRangeRef = useRef('');
     const [trendConfigError, setTrendConfigError] = useState('');
     useEffect(() => {
         let active = true;
@@ -431,9 +435,7 @@ export default function ViewerTwin() {
         return localStorage.getItem('drillbit_twin_bg_theme') || '#0b0c10';
     });
     const latestDataRef = useRef(viewerTwinCache.data);
-    const latestHistoryRef = useRef(viewerTwinCache.history);
     const liveFetchInFlightRef = useRef(false);
-    const historyFetchInFlightRef = useRef(false);
 
     useEffect(() => {
         const handleThemeChange = () => {
@@ -522,12 +524,14 @@ export default function ViewerTwin() {
     const calculatedRowHeight = useMemo(() => {
         const isCompact = containerWidth < 768;
         const layoutRows = isCompact ? 25 : containerWidth < 1200 ? 20 : 10;
-        const availableHeight = Math.max(320, containerHeight - (layoutRows - 1) * 4);
+        // rows + gaps (4 px) + grid padding (2 x 4 px) + bottom padding of the host (8 px) fill the screen exactly
+        const availableHeight = Math.max(320, containerHeight - (layoutRows - 1) * 4 - 8 - 10);
         const calculated = Math.floor(availableHeight / layoutRows);
-        // Keep a readable minimum and scroll vertically on smaller displays.
+        // Panels stretch to the full screen height on any monitor; a readable minimum still applies on small displays
+        // (then the page scrolls).
         return isCompact
             ? Math.max(48, Math.min(64, calculated))
-            : Math.max(56, Math.min(96, calculated));
+            : Math.max(56, calculated);
     }, [containerHeight, containerWidth]);
     
     // Initial default widget configuration - perfectly matching the requested layout proportions
@@ -594,50 +598,16 @@ export default function ViewerTwin() {
     }, []);
 
     useEffect(() => {
-        let ws;
-        let reconnectTimeout;
-        let isDestroyed = false;
-
-        const connect = () => {
-            if (isDestroyed) return;
-            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-            const host = window.location.host;
-            const token = localStorage.getItem('token');
-            if (!token) return;
-
-            ws = new WebSocket(`${protocol}//${host}/ws/realtime?token=${token}`);
-
-            ws.onmessage = (event) => {
-                try {
-                    const message = JSON.parse(event.data);
-                    if (message._type === 'preference_updated' && message.key === TWIN_LAYOUT_STORAGE_KEY) {
+        // Layout changes from other screens arrive on the shared live connection (one per browser tab).
+        return subscribeLive({
+            onMessage: (message) => {
+                if (message?._type === 'preference_updated' && message.key === TWIN_LAYOUT_STORAGE_KEY) {
                         const nextWidgets = mergeWidgetsWithSavedLayout(defaultWidgets, message.value);
                         viewerTwinCache.widgets = nextWidgets;
                         setWidgets(nextWidgets);
-                    }
-                } catch (err) {
-                    // Ignore parse errors
                 }
-            };
-
-            ws.onclose = () => {
-                if (!isDestroyed) {
-                    reconnectTimeout = setTimeout(connect, 3000);
-                }
-            };
-
-            ws.onerror = () => {
-                if (ws) ws.close();
-            };
-        };
-
-        connect();
-
-        return () => {
-            isDestroyed = true;
-            if (ws) ws.close();
-            if (reconnectTimeout) clearTimeout(reconnectTimeout);
-        };
+            },
+        });
     }, []);
 
     const gridLayoutItems = widgets.map(widget => ({
@@ -726,98 +696,6 @@ export default function ViewerTwin() {
         return () => clearInterval(interval);
     }, []);
 
-    useEffect(() => {
-        const fetchHistory = async () => {
-            if (historyFetchInFlightRef.current) return;
-            historyFetchInFlightRef.current = true;
-            try {
-                // The Hookload and Mud Pump panels share one compact six-hour
-                // history query. The backend down-samples it for fast loading.
-                const rows = await getRigHistory('-6h', VIEWER_TREND_HISTORY_FIELDS);
-                const nextRows = Array.isArray(rows) ? rows : [];
-                if (!areHistoryRowsEqual(latestHistoryRef.current, nextRows)) {
-                    latestHistoryRef.current = nextRows;
-                    viewerTwinCache.history = nextRows;
-                    setHistory(nextRows);
-                }
-            } catch (error) {
-                if (latestHistoryRef.current.length) {
-                    latestHistoryRef.current = [];
-                    viewerTwinCache.history = [];
-                    setHistory([]);
-                }
-            } finally {
-                historyFetchInFlightRef.current = false;
-            }
-        };
-
-        fetchHistory();
-        const interval = setInterval(fetchHistory, 15000);
-        return () => clearInterval(interval);
-    }, []);
-
-    const hookloadTrend = useMemo(() => {
-        const historyPoints = (history || []).map((row, index) => ({
-            idx: index,
-            time: row.time || row.timestamp || row._time,
-            woh: getHookloadValue(row),
-            wob: getWobValue(row),
-        }));
-
-        return stabilizeTrendSeries(withLivePoint(historyPoints, {
-            time: new Date().toISOString(),
-            woh: getHookloadValue(data),
-            wob: getWobValue(data),
-        }), ['woh', 'wob'], 0.2);
-    }, [history, data]);
-
-    const pressureTrend = useMemo(() => {
-        const historyPoints = (history || []).map((row, index) => ({
-            idx: index,
-            time: row.time || row.timestamp || row._time,
-            pressure: getStandpipePressureValue(row),
-        }));
-
-        return stabilizeTrendSeries(withLivePoint(historyPoints, {
-            time: new Date().toISOString(),
-            pressure: getStandpipePressureValue(data),
-        }), ['pressure'], 2);
-    }, [history, data]);
-
-    useEffect(() => {
-        if (!hookloadTrend.length) return;
-        setHookloadLiveTrend(reindexTrend(hookloadTrend));
-    }, [history]);
-
-    useEffect(() => {
-        if (!pressureTrend.length) return;
-        setPressureLiveTrend(reindexTrend(pressureTrend));
-    }, [history]);
-
-    useEffect(() => {
-        const woh = getHookloadValue(data);
-        const wob = getWobValue(data);
-        setHookloadLiveTrend((prev) => {
-            if (!prev.length) return [{ idx: 0, time: data._source_time || new Date().toISOString(), woh, wob }];
-            const last = prev[prev.length - 1];
-            if (nearlyEqual(last.woh, woh, 0.2) && nearlyEqual(last.wob, wob, 0.2)) return prev;
-            const next = [...prev];
-            next[next.length - 1] = { ...last, time: data._source_time || new Date().toISOString(), woh, wob };
-            return reindexTrend(stabilizeTrendSeries(next, ['woh', 'wob'], 0.2));
-        });
-
-        const pressure = getStandpipePressureValue(data);
-        setPressureLiveTrend((prev) => {
-            if (!prev.length) return [{ idx: 0, time: data._source_time || new Date().toISOString(), pressure }];
-            const last = prev[prev.length - 1];
-            if (nearlyEqual(last.pressure, pressure, 2)) return prev;
-            const next = [...prev];
-            next[next.length - 1] = { ...last, time: data._source_time || new Date().toISOString(), pressure };
-            return reindexTrend(stabilizeTrendSeries(next, ['pressure'], 2));
-        });
-    }, [data]);
-
-
     const checkCalibrationEnabled = () => {
         if (!calibrationEnabled) {
             alert('Viewer access is read-only. Sign in as operator or admin to use calibration controls.');
@@ -833,11 +711,14 @@ export default function ViewerTwin() {
         const load = () => {
             if (!fields.length) { setSelectedTrendHistory([]); return; }
             const request = drillingTrendRange === 'custom'
-                ? getRigHistoryRange(new Date(customTrendRange.start).toISOString(), new Date(customTrendRange.end).toISOString(), fields)
-                : getRigHistory(`-${drillingTrendRange}`, fields);
-            request.then(rows => { if (active) setSelectedTrendHistory(Array.isArray(rows) ? rows : []); });
+                ? getRigHistoryRange(new Date(customTrendRange.start).toISOString(), new Date(customTrendRange.end).toISOString(), fields).catch(() => null)
+                : getRigHistoryOrNull(`-${drillingTrendRange}`, fields);
+            request.then(rows => { if (active && rows != null) setSelectedTrendHistory(Array.isArray(rows) ? rows : []); });
         };
-        setSelectedTrendHistory([]);
+        if (trendRangeRef.current !== `${drillingTrendRange}:${customTrendRange?.start || ''}:${customTrendRange?.end || ''}`) {
+            trendRangeRef.current = `${drillingTrendRange}:${customTrendRange?.start || ''}:${customTrendRange?.end || ''}`;
+            setSelectedTrendHistory([]);
+        }
         load();
         const timer = drillingTrendRange === 'custom' ? null : setInterval(load, 15000);
         return () => { active = false; if (timer) clearInterval(timer); };
@@ -845,7 +726,7 @@ export default function ViewerTwin() {
 
     const drillingTrendData = useMemo(() => {
         const rangeMs = ({ '5m': 5, '15m': 15, '1h': 60, '6h': 360, '12h': 720, '24h': 1440 }[drillingTrendRange] || 60) * 60_000;
-        const cutoff = drillingTrendRange === 'custom' && customTrendRange ? Date.parse(customTrendRange.start) : Date.now() - rangeMs;
+        const cutoff = drillingTrendRange === 'custom' && customTrendRange ? Date.parse(customTrendRange.start) : serverNow() - rangeMs;
         const end = drillingTrendRange === 'custom' && customTrendRange ? Date.parse(customTrendRange.end) : Infinity;
         const readMetric = (row, keys) => getHistoryNumber(row, keys);
         const points = selectedTrendHistory.map((row) => {
@@ -859,7 +740,7 @@ export default function ViewerTwin() {
         }).filter((point) => Number.isFinite(point.timestamp) && point.timestamp >= cutoff && point.timestamp <= end);
 
         const livePoint = {
-            timestamp: Date.now(),
+            timestamp: serverNow(),
             time: data._source_time || new Date().toISOString(),
             ...Object.fromEntries(trendMetrics.map(metric => [metric.key, readMetric(data, metric.aliases)])),
         };

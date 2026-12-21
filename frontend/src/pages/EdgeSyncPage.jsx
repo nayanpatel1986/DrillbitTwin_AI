@@ -6,6 +6,7 @@ import {
 import { RefreshCw, Cloud, HeartPulse, Download, Settings, Zap, Radio } from 'lucide-react';
 import api from '../api';
 import { getStoredRole } from '../auth';
+import WitsmlDevAdmin from '../components/WitsmlDevAdmin';
 
 // Poll the independent edge services; this app does not own a shared socket lifecycle.
 const HEALTH_POLL_MS = 10000;
@@ -153,6 +154,7 @@ function EtpStateChip({ status }) {
 
 export default function EdgeSyncPage() {
     const isAdmin = getStoredRole() === 'admin';
+    const [showWitsmlDev, setShowWitsmlDev] = useState(false);
 
     const [status, setStatus] = useState(null);
     const [config, setConfig] = useState(null);
@@ -391,6 +393,8 @@ export default function EdgeSyncPage() {
 
     return (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            {isAdmin && <Box><Button variant="outlined" onClick={() => setShowWitsmlDev(v => !v)}>WITSML Server</Button>
+                {showWitsmlDev && <WitsmlDevAdmin />}</Box>}
             <Box>
                 <Typography variant="h6" sx={{ fontWeight: 'bold', color: '#38bdf8', display: 'flex', alignItems: 'center', gap: 1 }}>
                     <RefreshCw size={22} /> Edge Sync &amp; Data Quality

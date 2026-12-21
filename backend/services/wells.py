@@ -368,9 +368,18 @@ def start_well(well_id: int, db: Session = Depends(get_db), _: User = Depends(re
 
 @router.post("/{well_id}/complete")
 def complete_well(well_id: int, db: Session = Depends(get_db), _: User = Depends(require_operator_or_admin)):
-    well = _get_well_or_404(db, well_id)
+    well = db.query(Well).filter(Well.id == well_id).with_for_update().first()
+    if not well:
+        raise HTTPException(status_code=404, detail='Well not found')
+    from services.witsml_assignments import close_well_assignments
+    ended_at = datetime.now(timezone.utc)
+    try:
+        close_well_assignments(db, well_id, ended_at)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     well.status = WellStatus.COMPLETED.value
-    well.end_date = datetime.utcnow()
+    well.end_date = ended_at.replace(tzinfo=None)
     db.commit()
     db.refresh(well)
     return _serialize_well(well)

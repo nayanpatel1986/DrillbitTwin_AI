@@ -41,6 +41,17 @@ class Well(Base):
     active_gto_id = Column(Integer, nullable=True)
 
 
+class WitsmlWellAssignment(Base):
+    __tablename__ = 'witsml_well_assignments'
+
+    id = Column(Integer, primary_key=True)
+    device_name = Column(String, nullable=False, index=True)
+    well_id = Column(Integer, ForeignKey('wells.id', ondelete='RESTRICT'), nullable=False, index=True)
+    wellbore_uid = Column(String, nullable=False)
+    starts_at = Column(DateTime(timezone=True), nullable=False)
+    ends_at = Column(DateTime(timezone=True), nullable=True)
+
+
 class WellGTO(Base):
     __tablename__ = "well_gto"
     id = Column(Integer, primary_key=True, index=True)
@@ -131,6 +142,15 @@ class ModbusDevice(Base):
     # Telegraf measurement
     measurement_name = Column(String, default="rig_sensors")
 
+
+    # Collection interval for this device alone, e.g. "5s". Empty = the collector's global
+    # interval (500 ms), which is what every device configured today uses.
+    poll_interval = Column(String, nullable=True)
+
+    # Which generator slot this device feeds on the Gen Set / Energy pages: "gs1".."gs4".
+    # Empty for every non-generator device, so nothing else changes behaviour.
+    generator_slot = Column(String, nullable=True, index=True)
+
     # Relationship
     registers = relationship("ModbusRegister", back_populates="device", cascade="all, delete-orphan", order_by="ModbusRegister.id")
 
@@ -147,11 +167,22 @@ class ModbusRegister(Base):
     data_type = Column(String, default="FLOAT32")         # UINT16, INT16, FLOAT32, etc.
     byte_order = Column(String, default="ABCD")           # ABCD, DCBA, BADC, CDAB
     scale = Column(Float, default=1.0)
+    # Engineering value = raw * scale + offset. CAT EMCP 4.4 publishes several channels with a
+    # non-zero offset (coolant/oil temperature -273, load and fuel level -251, power factor -1,
+    # active/apparent/reactive power -2000000). Default 0.0 keeps every existing register unchanged.
+    offset = Column(Float, default=0.0, nullable=True)
     unit = Column(String, nullable=True)                  # e.g. "rpm", "psi", "spm"
     
     # Safety Limits (Industrial Risk Protection)
     min_value = Column(Float, nullable=True)
     max_value = Column(Float, nullable=True)
+
+    # Valid RAW band straight off the controller, before scale/offset. CAT EMCP 4.4 publishes
+    # "not available" and "error" codes at the top of each range (65535/65534... for 16-bit,
+    # 4294967295... for 32-bit). A raw reading outside this band is discarded instead of scaled,
+    # so the page shows no value rather than a fabricated one. NULL = no band, nothing discarded.
+    raw_min = Column(Float, nullable=True)
+    raw_max = Column(Float, nullable=True)
 
     device = relationship("ModbusDevice", back_populates="registers")
 
@@ -180,4 +211,63 @@ class RigMessage(Base):
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     acknowledged_at = Column(DateTime, nullable=True)
     replied_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+# ── Power plant (CAT EMCP 4.4) edge analytics ─────────────────────────────────
+# Runtime and energy are accumulated on the edge server, never in the browser, and are written
+# here so a server restart continues the same totals instead of starting again from zero.
+
+class GeneratorStateSpan(Base):
+    """One closed period of a single operating state for one generator slot.
+
+    Spans never overlap: a slot has at most one open span (ended_at NULL) at any time, and a new
+    span is only opened after the previous one has been closed at the same instant.
+    """
+    __tablename__ = "generator_state_spans"
+
+    id = Column(Integer, primary_key=True, index=True)
+    slot = Column(String, index=True, nullable=False)          # gs1..gs4
+    device_name = Column(String, nullable=True)                # device this slot was reading
+    state = Column(String, index=True, nullable=False)         # running_loaded / running_unloaded /
+                                                               # running_low_load / stopped / unknown
+    started_at = Column(DateTime, index=True, nullable=False)  # UTC
+    ended_at = Column(DateTime, index=True, nullable=True)     # UTC, NULL while the span is open
+    seconds = Column(Float, default=0.0)                       # closed duration, seconds
+    energy_kwh = Column(Float, default=0.0)                    # energy accumulated inside this span
+    mean_load_pct = Column(Float, nullable=True)
+    samples = Column(Integer, default=0)
+
+
+class GeneratorRuntimeTotal(Base):
+    """Running totals per slot, carried across restarts."""
+    __tablename__ = "generator_runtime_totals"
+
+    slot = Column(String, primary_key=True, index=True)
+    device_name = Column(String, nullable=True)
+    running_loaded_s = Column(Float, default=0.0)
+    running_unloaded_s = Column(Float, default=0.0)
+    running_low_load_s = Column(Float, default=0.0)
+    stopped_s = Column(Float, default=0.0)
+    unknown_s = Column(Float, default=0.0)
+    energy_kwh = Column(Float, default=0.0)
+    # The controller's own cumulative energy counter, carried forward across rollover and reset.
+    # Kept separate from the integrated figure above so the two can be compared at commissioning.
+    counter_energy_kwh = Column(Float, default=0.0)
+    last_energy_counter = Column(Float, nullable=True)
+    counter_resets = Column(Integer, default=0)
+    counter_rollovers = Column(Integer, default=0)
+    # Number of times this generator has gone from not running to running.
+    starts = Column(Integer, default=0)
+    # A state has to hold for the configured confirmation time before it is recorded. The candidate
+    # is kept here so a restart in the middle of one does not lose it.
+    pending_state = Column(String, nullable=True)
+    pending_since = Column(DateTime, nullable=True)
+    # Active power from the previous sample. Energy over an interval is credited at the power that
+    # was known to be held across it, matching the rule that a reading stands until a newer one
+    # contradicts it. Integrating with the newer reading instead would charge a shutdown's final
+    # interval at zero and quietly lose that energy.
+    last_power_kw = Column(Float, default=0.0)
+    last_state = Column(String, nullable=True)
+    last_sample_at = Column(DateTime, nullable=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

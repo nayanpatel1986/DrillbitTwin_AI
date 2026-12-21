@@ -1,0 +1,44 @@
+.fish-dashboard { --fish-line:#44627f; display:grid; gap:10px; color:#edf4ff; font:14px/1.35 "Segoe UI",sans-serif; }
+.fish-status,.fish-controls { display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+.fish-status { color:#becce0; }
+.fish-dashboard button,.fish-dashboard select,.fish-dialog input { background:#22354b; color:#f1f6ff; border:1px solid #51728f; border-radius:5px; padding:4px 8px; }
+.fish-dashboard button { display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
+.fish-dashboard :focus-visible { outline:2px solid #64dafa; outline-offset:2px; }
+.fish-stats { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:8px; }
+.fish-stat { --tone:#45dafa; --surface:#173753; display:flex; gap:9px; align-items:flex-start; border:1px solid color-mix(in srgb,var(--tone) 50%,#162131); border-radius:9px; background:linear-gradient(135deg,var(--surface),#142335); padding:9px; min-width:0; }
+.fish-stat:nth-child(2),.fish-stat:nth-child(5) { --tone:#c7a4fa; --surface:#332c51; }
+.fish-stat:nth-child(3) { --tone:#ffd066; --surface:#453421; }
+.fish-stat:nth-child(4) { --tone:#56e6cc; --surface:#143e47; }
+.fish-stat:nth-child(6) { --tone:#87dafa; --surface:#273b50; }
+.fish-stat svg { flex:none; color:var(--tone); }
+.fish-stat h2 { font-size:12px; text-transform:uppercase; margin:0; }
+.fish-stat strong { color:var(--tone); font-size:clamp(18px,2.35vw,39px); line-height:1.1; overflow-wrap:anywhere; }
+.fish-stat small,.fish-pump small { color:#d8e5f3; font-size:.55em; }
+.fish-stat p,.fish-note { color:#b9cadb; margin:2px 0 0; font-size:12px; }
+.fish-grid { display:grid; gap:9px; }
+.fish-top { grid-template-columns:minmax(0,1fr) minmax(0,2.25fr) minmax(0,1.12fr); }
+.fish-bottom { grid-template-columns:minmax(0,1.2fr) minmax(0,1.4fr) minmax(0,1.12fr); }
+.fish-panel { min-width:0; min-height:180px; background:linear-gradient(#142132,#101a29); border:1px solid var(--fish-line); border-radius:8px; overflow:hidden; }
+.fish-panel header { padding:5px 9px; min-height:36px; background:#1c2c41; display:flex; align-items:center; justify-content:space-between; gap:5px; flex-wrap:wrap; }
+.fish-panel h2 { display:flex; align-items:center; gap:6px; margin:0; font-size:clamp(12px,1.12vw,18px); }
+.fish-bore { display:block; width:100%; height:240px; }
+.fish-bore text { fill:#d7e5f2; font-size:10px; }
+.fish-bore-marker { transition:transform .28s ease-out; }
+@media(prefers-reduced-motion:reduce) { .fish-bore-marker { transition:none; } }
+.fish-plot { height:220px; padding:6px 6px 0; }
+.fish-bottom .fish-plot { height:158px; }
+.fish-note { padding:5px 9px; }
+.fish-empty { padding:28px 10px; color:#b9cadb; text-align:center; }
+.fish-counters { display:flex; justify-content:space-evenly; gap:6px; padding:13px 6px; }
+.fish-counters div { display:grid; place-content:center; text-align:center; width:clamp(65px,7vw,103px); aspect-ratio:1; border:5px solid #31cdd8; border-radius:50%; font-size:11px; color:#74e5ec; }
+.fish-counters div+div { border-color:#f4b84c; color:#ffd276; }
+.fish-counters strong { font-size:25px; }
+.fish-unknown { background:#495970; margin:20px 9px 4px; padding:9px; text-align:center; border-radius:4px; }
+.fish-pump { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; padding:6px; font-size:12px; }
+.fish-pump div { border:1px solid #3c5774; border-radius:5px; padding:4px 6px; background:#1a2b40; }
+.fish-pump strong { display:block; color:#62e4d1; font-size:17px; }
+.fish-dialog { width:min(430px,90vw); padding:16px; margin:auto; color:#eef5ff; background:#182539; border:1px solid #537397; border-radius:8px; }
+.fish-dialog::backdrop { background:#060d19b0; }
+.fish-dialog label { display:grid; grid-template-columns:1fr 100px; align-items:center; margin-block:8px; gap:8px; }
+@media(max-width:1050px) { .fish-stats { grid-template-columns:repeat(3,minmax(0,1fr)); } .fish-top,.fish-bottom { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:650px) { .fish-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } .fish-top,.fish-bottom { grid-template-columns:minmax(0,1fr); } }

@@ -164,7 +164,7 @@ INPUTS: List[Dict[str, Any]] = [
      "effective": "Stored per well", "check": ("offsets",), "used_by": "Predictive › Offset Comparison, benchmark ROP"},
 
     # ---------------------------------------------------------------- B. engineering configuration (Thresholds)
-    {"id": "cfg:torque_unit", "label": "Torque unit of the TORQUE tag", "type": "config", "source": "config field `torque_unit`", "unit": "kNm | Nm | ft-lbf",
+    {"id": "cfg:torque_unit", "label": "Torque unit of the TORQUE tag", "type": "config", "source": "config field `torque_unit`", "unit": "kNm | daNm | Nm | ft-lbf",
      "where": f"{TH} › Depth, ROP & MSE › Torque unit", "when": "Once (after checking the DAQ torque channel)", "validation": "one of kNm / Nm / ft-lbf",
      "effective": "Configuration revision", "check": ("cfg", "torque_unit", False), "used_by": "MSE, torque limit, T&D torque, torque predictions"},
     {"id": "cfg:units_verified", "label": "Engineering confirmation of WOB / RPM / torque / volume units", "type": "config", "source": "config field `unit_verification`",

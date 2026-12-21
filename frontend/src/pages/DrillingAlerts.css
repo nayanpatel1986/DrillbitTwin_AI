@@ -1,0 +1,67 @@
+/* Operational alert card beside the drill bit (Drilling Overview) */
+.dal-pointer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; }
+.dal-line { stroke-width: 2; vector-effect: non-scaling-stroke; }
+.dal-tip.is-crit, .dal-dot.is-crit { fill: #EF4444; } .dal-line.is-crit { stroke: #EF4444; }
+.dal-tip.is-warn, .dal-dot.is-warn { fill: #F59E0B; } .dal-line.is-warn { stroke: #F59E0B; }
+.dal-tip.is-adv, .dal-dot.is-adv { fill: #38BDF8; } .dal-line.is-adv { stroke: #38BDF8; }
+.dal { position: absolute; z-index: 5; display: flex; flex-direction: column; justify-content: flex-end; gap: 3px; container-type: inline-size; transition: bottom .25s ease; overflow: hidden; }
+.dal-card { flex-shrink: 1; min-height: 0; overflow: hidden; background: rgba(10, 22, 38, .94); border: 1.5px solid #2f4656; border-left-width: 5px; border-radius: 7px; padding: 5px 7px 6px;
+  color: #e2e8f0; font-size: clamp(11.5px, 7.4cqi, 14px); line-height: 1.25; box-shadow: 0 4px 14px rgba(0,0,0,.45); }
+.dal-card.is-crit { border-color: #EF4444; } .dal-card.is-warn { border-color: #F59E0B; } .dal-card.is-adv { border-color: #38BDF8; }
+.dal-card.is-ack { opacity: .82; }
+.dal-head { display: flex; justify-content: space-between; align-items: center; gap: 4px; }
+.dal-sev { font-weight: 800; letter-spacing: .04em; }
+.is-crit .dal-sev, b.is-crit { color: #FCA5A5; } .is-warn .dal-sev, b.is-warn { color: #FCD34D; } .is-adv .dal-sev, b.is-adv { color: #7DD3FC; }
+.dal-count { font: inherit; font-size: .85em; background: #1e293b; color: #cbd5e1; border: 1px solid #475569; border-radius: 10px; padding: 0 6px; cursor: pointer; }
+.dal-kind { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .78em; text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; }
+.dal-title { display: block; width: 100%; text-align: left; font: inherit; font-weight: 700; color: #f8fafc; margin: 1px 0 2px; padding: 0; background: none; border: 0; cursor: pointer; text-decoration: underline dotted #64748b; }
+.dal-meas { font-size: .95em; } .dal-meas b { font-size: 1.25em; color: #fff; } .dal-meas i { font-style: normal; color: #94a3b8; }
+.dal-op { font-size: .78em; font-weight: 700; background: #1e293b; border: 1px solid #334155; border-radius: 3px; padding: 0 3px; color: #cbd5e1; }
+.dal-ev, .dal-time { font-size: .82em; color: #94a3b8; }
+.dal-ev { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.dal-time { white-space: nowrap; font-size: .76em; }
+.dal-do { font-size: .85em; color: #f8fafc; margin-top: 2px; border-top: 1px solid #334155; padding-top: 2px; }
+.dal-foot { margin-top: 3px; display: flex; justify-content: space-between; align-items: center; gap: 4px; }
+.dal-foot button, .dal-list button { font: inherit; font-size: .85em; font-weight: 700; background: #1e293b; color: #e2e8f0; border: 1px solid #64748b; border-radius: 4px; padding: 1px 8px; cursor: pointer; }
+.dal-acked { font-size: .8em; color: #94a3b8; }
+.dal-list { list-style: none; margin: 5px 0 0; padding: 4px 0 0; border-top: 1px solid #334155; font-size: .85em; }
+.dal-list li { margin: 2px 0; } .dal-list li span { font-weight: 800; }
+.dal-list li.is-crit span { color: #FCA5A5; } .dal-list li.is-warn span { color: #FCD34D; } .dal-list li.is-adv span { color: #7DD3FC; }
+/* data-quality notice: grey, dashed, no severity colour - never mistaken for an operational alert */
+.dal-dq { background: rgba(30, 41, 59, .92); border: 1.5px dashed #64748b; border-radius: 6px; padding: 3px 7px; color: #cbd5e1;
+  font-size: clamp(10.5px, 6.6cqi, 13px); line-height: 1.25; flex-shrink: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.dal-dq b { font-size: .8em; letter-spacing: .08em; color: #a5b4c8; margin-right: 4px; }
+.dal-demo { font-size: .75em; font-weight: 800; color: #1c1305; background: #f59e0b; border-radius: 3px; padding: 0 4px; margin-bottom: 3px; text-align: center; }
+.dal-status { font: inherit; text-align: left; font-size: clamp(9.5px, 6cqi, 12px); background: rgba(15, 23, 42, .92); color: #cbd5e1; border: 1px solid #475569; border-radius: 6px; padding: 2px 7px; cursor: pointer; flex-shrink: 0; letter-spacing: .02em; }
+.dal-status b { color: #e2e8f0; }
+.dal-stop { flex-shrink: 0; background: #7f1d1d; border: 1.5px solid #f87171; color: #fff; border-radius: 6px; padding: 3px 7px; font-size: clamp(10px, 6.4cqi, 12.5px); animation: dal-blink 1.2s steps(2, start) infinite; }
+.dal-stop b { display: block; letter-spacing: .05em; }
+@keyframes dal-blink { 50% { border-color: #fecaca; } }
+.dal-card.is-unres { background: repeating-linear-gradient(135deg, rgba(30, 41, 59, .95) 0 8px, rgba(15, 23, 42, .95) 8px 16px); }
+.dal-card.is-unres .dal-meas b, .dal-card.is-unres .dal-title { color: #94a3b8; }
+.dal-unres { font-size: .72em; font-weight: 800; letter-spacing: .04em; color: #fde68a; margin-bottom: 2px; }
+.dal.is-compact .dal-kind { display: none; }
+.dal.is-compact .dal-ev { -webkit-line-clamp: 1; }
+/* expanded evidence / monitoring status: a panel over the left of the scene (closable, non-modal) */
+.dal-pop { position: absolute; z-index: 8; left: 29%; bottom: 13%; width: min(560px, 46%); max-height: 70%; overflow: auto; background: #0b1626; border: 1.5px solid #475569;
+  border-radius: 8px; padding: 8px 10px; color: #e2e8f0; font-size: 13px; box-shadow: 0 10px 30px rgba(0,0,0,.6); }
+.dal-pop-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+.dal-pop-head button, .dal-pop-foot button, .dal-ackrow button { font: inherit; background: #1e293b; color: #e2e8f0; border: 1px solid #64748b; border-radius: 4px; padding: 2px 9px; cursor: pointer; }
+.dal-pop-sub { color: #94a3b8; font-size: 12px; margin-bottom: 6px; }
+.dal-pop-do { margin: 6px 0; padding: 4px 6px; border-left: 3px solid #64748b; background: #111c2e; }
+.dal-pop-foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-top: 6px; color: #94a3b8; font-size: 12px; }
+.dal-ackrow { display: flex; gap: 6px; margin-top: 6px; } .dal-ackrow input { flex: 1; background: #0f172a; color: #e2e8f0; border: 1px solid #475569; border-radius: 4px; padding: 3px 6px; }
+.dal-evi table { width: 100%; border-collapse: collapse; font-size: 12px; } .dal-evi th { text-align: left; color: #94a3b8; font-weight: 600; padding: 2px 8px 2px 0; vertical-align: top; width: 34%; }
+.dal-evi td { padding: 2px 0; color: #e2e8f0; word-break: break-word; }
+.dal-steps { margin-top: 6px; font-size: 12px; color: #cbd5e1; border-top: 1px solid #334155; padding-top: 4px; } .dal-steps b { color: #94a3b8; font-weight: 600; margin-right: 4px; }
+.dal-st { width: 100%; border-collapse: collapse; font-size: 12px; } .dal-st td { padding: 3px 6px 3px 0; border-bottom: 1px solid #1e293b; vertical-align: top; }
+.dal-st td:nth-child(2) { font-weight: 700; white-space: nowrap; } .dal-st tr.is-on td:nth-child(2) { color: #7dd3fc; } .dal-st tr.is-suspended td:nth-child(2) { color: #fcd34d; }
+.dal-st tr.is-off td:nth-child(2), .dal-st tr.is-unavailable td:nth-child(2) { color: #94a3b8; } .dal-st td:nth-child(3) { color: #94a3b8; }
+.dal-modal { position: fixed; inset: 0; z-index: 60; background: rgba(2, 6, 12, .6); display: flex; align-items: center; justify-content: center; }
+.dal-modal-box { width: min(1100px, 94vw); max-height: 86vh; display: flex; flex-direction: column; background: #0b1626; border: 1.5px solid #475569; border-radius: 10px; color: #e2e8f0; }
+.dal-modal-head { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-bottom: 1px solid #334155; }
+.dal-modal-head span { display: flex; gap: 6px; } .dal-modal-head select, .dal-modal-head button { font: inherit; background: #1e293b; color: #e2e8f0; border: 1px solid #64748b; border-radius: 4px; padding: 2px 8px; }
+.dal-modal-body { overflow: auto; padding: 10px 14px; font-size: 13px; }
+.dal-hist { width: 100%; border-collapse: collapse; } .dal-hist th { text-align: left; color: #94a3b8; font-weight: 600; border-bottom: 1px solid #334155; padding: 4px 6px; }
+.dal-hist td { padding: 4px 6px; border-bottom: 1px solid #1e293b; cursor: pointer; vertical-align: top; }
+.dal-hist tr.is-crit td:nth-child(3) { color: #FCA5A5; } .dal-hist tr.is-warn td:nth-child(3) { color: #FCD34D; }

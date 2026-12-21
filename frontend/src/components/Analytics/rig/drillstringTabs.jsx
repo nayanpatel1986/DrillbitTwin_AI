@@ -22,7 +22,7 @@ const TIP = { backgroundColor: '#061325', border: '1px solid #1f6fb5', borderRad
 const TQ = { kNm: 1, Nm: 0.001, 'ft-lbf': 0.0013558179 };
 const PSI_BAR = 0.0689476;
 const GPM_LPM = 3.78541;
-const OP_NAME = { DRILLING_ROTARY: 'Drilling (rotary)', DRILLING_SLIDE: 'Slide drilling', CONNECTION: 'Connection', TRIP_IN: 'Tripping in',
+const OP_NAME = { DRILLING_ROTARY: 'Drilling (rotary)', DRILLING_SLIDE: 'Slide drilling', DRILLING_UNKNOWN: 'Drilling (mode unknown)', CONNECTION: 'Connection', TRIP_IN: 'Tripping in',
     TRIP_OUT: 'Tripping out', REAMING: 'Ream / wash', CIRCULATING: 'Circulating', STATIONARY: 'Stationary', UNKNOWN: 'Unknown' };
 
 const SUBTITLE = {

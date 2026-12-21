@@ -7,7 +7,7 @@ import { STATUS_TONE, fmt, fmtDur, fmtTime, isNum } from './format';
 
 const { GRID, AXIS, TOOLTIP } = chartStyle;
 
-function TripSummary({ trips, direction, label }) {
+function TripSummary({ trips, direction, label, available = true }) {
     const items = trips.filter(t => t.direction === direction);
     const dist = items.reduce((s, t) => s + (t.distance_m || 0), 0);
     const moving = items.reduce((s, t) => s + (t.moving_s || 0), 0);
@@ -15,7 +15,7 @@ function TripSummary({ trips, direction, label }) {
     const stands = items.reduce((s, t) => s + (t.stands || 0), 0);
     const cycles = items.map(t => t.median_stand_cycle_s).filter(isNum);
     return <div className="ra-kpis ra-kpis-4">
-        <Kpi label={`${label}: trips`} value={items.length || '0'} sub={items.length ? `${fmt(dist, 0)} m total` : 'None detected'} />
+        <Kpi label={`${label}: trips`} value={available ? String(items.length) : '--'} sub={!available ? 'Trip analysis unavailable' : items.length ? `${fmt(dist, 0)} m total` : 'None detected'} />
         <Kpi label="Trip speed" value={moving + stationary > 0 ? fmt(dist / ((moving + stationary) / 3600), 0) : '--'} unit="m/hr"
             info="Net bit-depth change ÷ (moving + stationary trip time). Long stationary periods are excluded." />
         <Kpi label="Moving / stationary" value={items.length ? `${fmtDur(moving)} / ${fmtDur(stationary)}` : '--'} sub={moving + stationary > 0 ? `${fmt(100 * moving / (moving + stationary), 0)}% moving` : undefined} />
@@ -44,7 +44,7 @@ export default function RigConnectionsTrips({ part = 'all' }) {
         {data && <>
             {show('ckpi') && <>
             <div className="ra-kpis">
-                <Kpi label="Connections" value={conn?.count ?? 0} sub="Bottom-to-bottom, selected period" info={`Off-bottom interval between two drilling periods, ${fmtDur(data.config.connection_min_s)}–${fmtDur(data.config.connection_max_s)}, bit within ${data.config.connection_max_offbottom_m} m of bottom.`} />
+                <Kpi label="Connections" value={conn && isNum(conn.count) ? conn.count : '--'} sub="Bottom-to-bottom, selected period" info={`Off-bottom interval between two drilling periods, ${fmtDur(data.config.connection_min_s)}–${fmtDur(data.config.connection_max_s)}, bit within ${data.config.connection_max_offbottom_m} m of bottom.`} />
                 <Kpi label="Median connection" value={fmtDur(conn?.median_s)} sub={`Mean ${fmtDur(conn?.mean_s)}`} />
                 <Kpi label="Connection time" value={fmtDur(conn?.total_s)} />
                 <Kpi label="Target" value={target ? `${fmt(target, 0)} min` : 'Not set'} sub={target && conn?.count ? `${conn.above_target} of ${conn.count} above target` : 'Set in Configure'} tone={target && conn?.above_target ? 'warn' : undefined} />
@@ -99,8 +99,8 @@ export default function RigConnectionsTrips({ part = 'all' }) {
 
             {show('trip') && <>
             <Card title="Tripping" info={`A trip is an off-bottom period of at least ${fmtDur(data.config.trip_min_s)} with the bit over ${data.config.trip_offbottom_m} m off bottom. Trip-out and trip-in are split at the shallowest bit position. Stationary periods over ${fmtDur(data.config.long_stationary_s)} are not trip time.`}>
-                <TripSummary trips={trips} direction="TRIP_OUT" label="Trip out" />
-                <TripSummary trips={trips} direction="TRIP_IN" label="Trip in" />
+                <TripSummary trips={trips} direction="TRIP_OUT" label="Trip out" available={!!data?.trips} />
+                <TripSummary trips={trips} direction="TRIP_IN" label="Trip in" available={!!data?.trips} />
                 {trips.length ? <div className="ra-table-wrap"><table className="ra-table">
                     <thead><tr><th>Direction</th><th>Start</th><th>Duration</th><th>Bit depth</th><th>Distance</th><th>Trip speed</th><th>Moving speed</th><th>Moving / stationary</th><th>Stands</th><th>Median cycle</th></tr></thead>
                     <tbody>{trips.map((t, i) => <tr key={i}>

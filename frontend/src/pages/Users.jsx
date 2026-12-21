@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import BopOpcUaConfig from './BopOpcUaConfig';
 import { getUsers, createUser, deleteUser, getModbusDevices, createModbusDevice, updateModbusDevice, deleteModbusDevice, toggleModbusDevice, bulkUpdateRegisters, getModbusStatus } from '../api';
 import { User, Plus, Shield, ShieldAlert, Trash2, Edit3, Power, XCircle, ChevronDown, ChevronRight, Save, RotateCcw, Cpu, Wifi, WifiOff } from 'lucide-react';
 
@@ -33,11 +34,16 @@ export default function Users() {
                 >
                     <Cpu size={16} /> Modbus Configuration
                 </button>
+                <button type="button" aria-pressed={activeTab === 'opcua'} onClick={() => setActiveTab('opcua')}
+                    className={`flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-semibold ${activeTab === 'opcua' ? 'bg-nov-accent text-white' : 'text-gray-400 hover:text-white hover:bg-white/5'}`}>
+                    <Cpu size={16} /> OPC UA
+                </button>
             </div>
 
             {activeTab === 'users' && <UsersTab />}
             
             {activeTab === 'modbus' && <ModbusTab />}
+            {activeTab === 'opcua' && <BopOpcUaConfig />}
         </div>
     );
 }
@@ -318,7 +324,7 @@ function ModbusTab() {
             const last = regs[regs.length - 1];
             nextAddress = (last.address || 0) + getRegisterStride(last.data_type || 'FLOAT32');
         }
-        regs.push({ field_name: '', register_type: 'holding', function_code: 3, address: nextAddress, data_type: 'FLOAT32', byte_order: 'ABCD', scale: 1.0, unit: '' });
+        regs.push({ field_name: '', register_type: 'holding', function_code: 3, address: nextAddress, data_type: 'FLOAT32', byte_order: 'ABCD', scale: 1.0, offset: 0.0, unit: '' });
         setEditRegs({ ...editRegs, [devId]: regs });
     };
 
@@ -340,8 +346,8 @@ function ModbusTab() {
     };
 
     const inputClass = 'bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white text-sm focus:border-cyan-500 focus:outline-none w-full';
-    const typeLabels = { engine: 'Engine', mudpump: 'Mud Pump', bop: 'BOP', twinstop: 'TwinStop', daq10: 'DAQ-10' };
-    const typeColors = { engine: 'text-orange-400 bg-orange-400/15', mudpump: 'text-blue-400 bg-blue-400/15', bop: 'text-red-400 bg-red-400/15', twinstop: 'text-cyan-400 bg-cyan-400/15', daq10: 'text-emerald-400 bg-emerald-400/15' };
+    const typeLabels = { engine: 'Engine', mudpump: 'Mud Pump', bop: 'BOP', twinstop: 'TwinStop', daq10: 'DAQ-10', catpowerpack: 'CAT Power Pack', dgb: 'DGB Gas Skid' };
+    const typeColors = { engine: 'text-orange-400 bg-orange-400/15', mudpump: 'text-blue-400 bg-blue-400/15', bop: 'text-red-400 bg-red-400/15', twinstop: 'text-cyan-400 bg-cyan-400/15', daq10: 'text-emerald-400 bg-emerald-400/15', catpowerpack: 'text-amber-400 bg-amber-400/15', dgb: 'text-teal-400 bg-teal-400/15' };
 
     return (
         <>
@@ -373,6 +379,8 @@ function ModbusTab() {
                                         <option value="bop">BOP</option>
                                         <option value="twinstop">TwinStop</option>
                                         <option value="daq10">DAQ-10</option>
+                                        <option value="catpowerpack">CAT Power Pack (EMCP 4.4)</option>
+                                        <option value="dgb">DGB Gas Skid</option>
                                     </select>
                                 </div>
                             </div>
@@ -447,6 +455,13 @@ function ModbusTab() {
                                         </span>
                                         <span className={`font-mono ${dev.ip_address ? 'text-cyan-400' : 'text-red-400'}`}>{dev.ip_address || 'No IP'}:{dev.port}</span>
                                         <span>Slave {dev.slave_id}</span>
+                                        {dev.generator_slot && (
+                                            <span className="px-2 py-0.5 rounded text-xs font-bold text-amber-300 bg-amber-400/15"
+                                                title="Which generator this device feeds on the Gen Set and Energy pages">
+                                                {dev.generator_slot.toUpperCase()}
+                                            </span>
+                                        )}
+                                        {dev.poll_interval && <span className="text-xs">every {dev.poll_interval}</span>}
                                         <span className="uppercase text-xs">{dev.protocol}</span>
                                     </div>
                                 </div>
@@ -561,6 +576,7 @@ function ModbusTab() {
                                                 <th className="text-left p-2">Data Type</th>
                                                 <th className="text-left p-2">Byte Order</th>
                                                 <th className="text-left p-2">Scale</th>
+                                                <th className="text-left p-2">Offset</th>
                                                 <th className="text-left p-2">Unit</th>
                                                 <th className="text-right p-2"></th>
                                             </tr>
@@ -611,8 +627,15 @@ function ModbusTab() {
                                                         </select>
                                                     </td>
                                                     <td className="p-2">
-                                                        <input type="number" step="0.01" className="bg-transparent border border-gray-700 rounded px-2 py-1 text-white text-xs w-14"
+                                                        {/* step "any": CAT scale factors are as small as 0.000061, which a 0.01 step rounds away */}
+                                                        <input type="number" step="any" title="Engineering value = raw x scale + offset"
+                                                            className="bg-transparent border border-gray-700 rounded px-2 py-1 text-white text-xs w-20"
                                                             value={reg.scale} onChange={e => updateReg(dev.id, idx, 'scale', Number(e.target.value))} />
+                                                    </td>
+                                                    <td className="p-2">
+                                                        <input type="number" step="any" title="Added after scaling. CAT EMCP 4.4 uses -273 on temperatures, -251 on percentages, -1 on power factor and -2000000 on power."
+                                                            className="bg-transparent border border-gray-700 rounded px-2 py-1 text-white text-xs w-20"
+                                                            value={reg.offset ?? 0} onChange={e => updateReg(dev.id, idx, 'offset', Number(e.target.value))} />
                                                     </td>
                                                     <td className="p-2">
                                                         <input className="bg-transparent border border-gray-700 rounded px-2 py-1 text-white text-xs w-14"

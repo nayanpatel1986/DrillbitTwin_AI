@@ -31,13 +31,13 @@ SEED_USERS = [
     {
         "username": os.getenv("ADMIN_USERNAME", "Drillbit_Twin"),
         "email":    os.getenv("ADMIN_EMAIL",    "admin@drillbit.local"),
-        "password": os.environ["ADMIN_PASSWORD"],  # set in config.env (not stored in git)
+        "password": os.getenv("ADMIN_PASSWORD", "Ongc@123"),
         "role":     UserRole.ADMIN.value,
     },
     {
         "username": "Driller",
         "email":    "driller@drillbit.local",
-        "password": os.environ["OPERATOR_PASSWORD"],  # set in config.env (not stored in git)
+        "password": "operator123",
         "role":     UserRole.OPERATOR.value,
     },
 ]

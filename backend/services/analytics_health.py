@@ -311,7 +311,7 @@ def accuracy(rows, ops, cfg, records, wellbore, drillstring, a, b, simulated):
         None if pairs else "no crew records with depth in the period")
     # 4. sensor ROP vs depth-derived ROP (consistency, same depth sensor -> not independent)
     pairs = []
-    drill = ("DRILLING_ROTARY", "DRILLING_SLIDE")
+    drill = ("DRILLING_ROTARY", "DRILLING_SLIDE", "DRILLING_UNKNOWN")
     j = 0
     for i in range(len(rows)):
         if ops[i] not in drill or rows[i].get("rop") is None or rows[i].get("depth") is None:
@@ -434,7 +434,7 @@ def evaluate_models(rows, ops, cfg, accuracy_block, timings, wellbore, an_events
     # extrapolation backtest (time-split, out-of-sample)
     m = None
     errs = []
-    drill = ("DRILLING_ROTARY", "DRILLING_SLIDE")
+    drill = ("DRILLING_ROTARY", "DRILLING_SLIDE", "DRILLING_UNKNOWN")
     H = 30.0
     if rows:
         t_end = rows[-1]["t"]

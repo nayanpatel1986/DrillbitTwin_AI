@@ -1,0 +1,8 @@
+.home-module-nav { display:flex; flex:0 0 auto; align-items:center; min-height:49px; gap:17px; padding:0 16px; background:#0b1e33; border-bottom:1px solid #274663; color:#d6e5f5; overflow-x:hidden; white-space:nowrap; }
+.home-module-return { display:inline-flex; align-items:center; gap:7px; color:#e5f1ff; text-decoration:none; font-weight:700; padding:10px 12px; border-radius:6px; }
+.home-module-return:hover,.home-module-return:focus-visible { background:#214e78; outline:none; }
+.home-module-name { flex:0 0 auto; color:#cfe2f8; font-size:13px; font-weight:800; text-transform:uppercase; letter-spacing:.1em; }
+.home-module-tabs { display:flex; flex:1; min-width:0; gap:3px; height:49px; align-items:stretch; overflow-x:auto; scrollbar-width:thin; }
+.home-module-tab { display:flex; flex:0 0 auto; align-items:center; padding:0 17px; color:#b8cce0; text-decoration:none; border-bottom:3px solid transparent; font-size:14px; font-weight:700; }
+.home-module-tab:hover,.home-module-tab:focus-visible { color:#fff; background:#ffffff10; outline:none; }
+.home-module-tab.is-active { color:#fff; border-bottom-color:#30a5f5; background:#1e4a70; }

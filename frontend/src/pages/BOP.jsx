@@ -1,58 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { AlertTriangle, ShieldAlert, Save, FileText, Calculator } from 'lucide-react';
-import { getRigData } from '../api';
-
-function getNumeric(source, candidates, fallback = 0) {
-    for (const key of candidates) {
-        const value = source?.[key];
-        if (typeof value === 'number') return value;
-    }
-    return fallback;
-}
-
-function getStatusValue(source, candidates, fallback = 'UNKNOWN') {
-    for (const key of candidates) {
-        const value = source?.[key];
-        if (value !== undefined && value !== null && value !== '') return String(value).toUpperCase();
-    }
-    return fallback;
-}
-
-function normalizeBarrierStatus(value) {
-    const raw = String(value || '').toUpperCase();
-    if (['1', 'ON', 'CLOSE', 'CLOSED', 'ENGAGED', 'ACTIVE'].includes(raw)) return 'CLOSED';
-    if (['0', 'OPEN', 'OPENED', 'RELEASED', 'OFF'].includes(raw)) return 'OPEN';
-    if (['2', 'STANDBY'].includes(raw)) return 'STANDBY';
-    return raw || 'UNKNOWN';
-}
+import BopMonitoring from './BopMonitoring';
 
 export default function BOP() {
-    const [rigData, setRigData] = useState({});
-
-    // Fetch live data every 2 seconds
-    useEffect(() => {
-        const fetchData = async () => {
-            const live = await getRigData();
-            setRigData(live || {});
-        };
-
-        fetchData();
-        const liveInterval = setInterval(fetchData, 2000);
-        return () => clearInterval(liveInterval);
-    }, []);
-
-    // Extract telemetry pressures and statuses
-    const annularPressure = getNumeric(rigData, ['AnnularPressure', 'ANNULAR', 'ANNULAR PRESSURE']);
-    const upperPipePressure = getNumeric(rigData, ['PipeRamUpperPress', 'PIPE RAM UPPER PRESS', 'PIPE_UPPER_PRESS', 'PipeRamPress']);
-    const lowerPipePressure = getNumeric(rigData, ['PipeRamLowerPress', 'PIPE RAM LOWER PRESS', 'PIPE_LOWER_PRESS']);
-    const blindRamPressure = getNumeric(rigData, ['BlindRamPress', 'BLIND RAM PRESS', 'BLIND_PRESS']);
-    const accumulatorPressure = getNumeric(rigData, ['AccumulatorPressure', 'AccumulatorPress', 'ACCUM PRESS', 'ACCUMULATOR']);
-    const manifoldPressure = getNumeric(rigData, ['ManifoldPressure', 'ManifoldPress', 'MANIFOLD', 'MANIFOLD PRESS']);
-
-    const annularStatus = normalizeBarrierStatus(getStatusValue(rigData, ['AnnularStatus', 'ANNULAR_STATUS', 'ANNULAR']));
-    const upperRamStatus = normalizeBarrierStatus(getStatusValue(rigData, ['PipeRamStatus', 'PipeRamUpperStatus', 'PIPE_RAM_UPPER_STATUS', 'PIPE_UPPER_STATUS']));
-    const lowerRamStatus = normalizeBarrierStatus(getStatusValue(rigData, ['PipeRamLowerStatus', 'PIPE_RAM_LOWER_STATUS', 'PIPE_LOWER_STATUS']));
-    const blindRamStatus = normalizeBarrierStatus(getStatusValue(rigData, ['BlindRamStatus', 'BLIND_RAM_STATUS', 'BLIND_STATUS']));
+    const [section, setSection] = useState('monitoring');
 
     // Form inputs for Well Control Kill Sheet
     const [sidpp, setSidpp] = useState(500);
@@ -195,26 +146,6 @@ export default function BOP() {
     };
 
     // Map Ram variables
-    const isAnnularClosed = annularStatus === 'CLOSED';
-    const isPipeClosed = upperRamStatus === 'CLOSED';
-    const isBlindClosed = blindRamStatus === 'CLOSED';
-    const isShearClosed = lowerRamStatus === 'CLOSED'; // Using lowerRamStatus for simulated Shear Ram status
-
-    // Colors for schematic representation
-    const annularColor = isAnnularClosed ? '#ef4444' : '#475569';
-    const pipeColor = isPipeClosed ? '#ef4444' : '#475569';
-    const blindColor = isBlindClosed ? '#ef4444' : '#475569';
-    const shearColor = isShearClosed ? '#ef4444' : '#475569';
-
-    const annularFill = isAnnularClosed ? 'rgba(239, 68, 68, 0.15)' : '#1e293b';
-    const pipeFill = isPipeClosed ? 'rgba(239, 68, 68, 0.15)' : '#1e293b';
-    const blindFill = isBlindClosed ? 'rgba(239, 68, 68, 0.15)' : '#1e293b';
-    const shearFill = isShearClosed ? 'rgba(239, 68, 68, 0.15)' : '#1e293b';
-
-    const annularTextColor = isAnnularClosed ? '#f87171' : '#94a3b8';
-    const pipeTextColor = isPipeClosed ? '#f87171' : '#94a3b8';
-    const blindTextColor = isBlindClosed ? '#f87171' : '#94a3b8';
-    const shearTextColor = isShearClosed ? '#f87171' : '#94a3b8';
 
     // Helper to render outlined input fields with overlapping labels
     const renderInputField = (label, value, onChange, placeholder = '') => {
@@ -244,149 +175,12 @@ export default function BOP() {
                 </div>
             )}
 
-            {/* Dashboard Header Title */}
-            <div className="shrink-0 flex items-center justify-between mb-6">
-                <h1 className="text-3xl font-extrabold tracking-tight text-white uppercase">
-                    Well Control & BOP
-                </h1>
-            </div>
-
-            {/* Main Content Layout Grid */}
-            <div className="flex-1 grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-                
-                {/* Column 1: Stack Schematic & Status (30% width on large screens) */}
-                <div className="lg:col-span-1">
-                    <div className="bg-[#121c30] border border-slate-800 rounded-[20px] p-6 shadow-2xl">
-                        <div className="flex items-start justify-between">
-                            
-                            {/* Left Side: SVG Schematic */}
-                            <div className="w-[45%] flex justify-center">
-                                <svg viewBox="0 0 160 390" className="w-full max-w-[150px] h-auto">
-                                    {/* Drill String */}
-                                    <rect x="76" y="0" width="8" height="380" fill="#475569" opacity="0.6" />
-                                    
-                                    {/* 1. ANNULAR */}
-                                    <polygon points="40,20 120,20 110,65 50,65" fill={annularFill} stroke={annularColor} strokeWidth="2.5" />
-                                    <text x="80" y="47" textAnchor="middle" fill={annularTextColor} fontSize="9" fontWeight="900">ANNULAR</text>
-                                    
-                                    {/* Connector */}
-                                    <line x1="80" y1="65" x2="80" y2="95" stroke="#475569" strokeWidth="4" />
-                                    
-                                    {/* 2. PIPE RAM */}
-                                    <rect x="30" y="95" width="100" height="55" rx="6" fill={pipeFill} stroke={pipeColor} strokeWidth="2.5" />
-                                    <text x="80" y="128" textAnchor="middle" fill={pipeTextColor} fontSize="9" fontWeight="900">PIPE RAM</text>
-                                    
-                                    {/* Connector */}
-                                    <line x1="80" y1="150" x2="80" y2="180" stroke="#475569" strokeWidth="4" />
-                                    
-                                    {/* 3. BLIND RAM */}
-                                    <rect x="30" y="180" width="100" height="55" rx="6" fill={blindFill} stroke={blindColor} strokeWidth="2.5" />
-                                    <text x="80" y="213" textAnchor="middle" fill={blindTextColor} fontSize="9" fontWeight="900">BLIND RAM</text>
-                                    
-                                    {/* Connector */}
-                                    <line x1="80" y1="235" x2="80" y2="265" stroke="#475569" strokeWidth="4" />
-                                    
-                                    {/* 4. SHEAR RAM */}
-                                    <rect x="30" y="265" width="100" height="55" rx="6" fill={shearFill} stroke={shearColor} strokeWidth="2.5" />
-                                    <text x="80" y="298" textAnchor="middle" fill={shearTextColor} fontSize="9" fontWeight="900">SHEAR RAM</text>
-                                    
-                                    {/* Connector */}
-                                    <line x1="80" y1="320" x2="80" y2="340" stroke="#475569" strokeWidth="4" />
-                                    
-                                    {/* Base flange */}
-                                    <polygon points="50,340 110,340 120,380 40,380" fill="#1e293b" stroke="#475569" strokeWidth="2.5" />
-                                </svg>
-                            </div>
-
-                            {/* Right Side: RAM Status & System Pressure readout */}
-                            <div className="w-[50%] flex flex-col justify-between h-[390px] pl-4 border-l border-slate-800/40">
-                                <div>
-                                    <h3 className="text-xs font-extrabold text-slate-400 tracking-wider uppercase mb-1">RAM STATUS</h3>
-                                    <div className="w-full h-[1px] bg-slate-800 mb-4" />
-                                    
-                                    <div className="space-y-4">
-                                        {[
-                                            { label: 'ANNULAR PREVENTER', isClosed: isAnnularClosed },
-                                            { label: 'PIPE RAMS', isClosed: isPipeClosed },
-                                            { label: 'BLIND RAMS', isClosed: isBlindClosed },
-                                            { label: 'SHEAR RAMS', isClosed: isShearClosed },
-                                        ].map((ram, i) => (
-                                            <div key={i} className="flex items-center">
-                                                <div className={`w-3.5 h-3.5 rounded-full border-2 mr-3 flex items-center justify-center transition-colors duration-300 ${ram.isClosed ? 'border-red-500 bg-red-500/10' : 'border-slate-600'}`}>
-                                                    {ram.isClosed && <div className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />}
-                                                </div>
-                                                <span className={`text-[9px] font-black uppercase tracking-wider transition-colors duration-300 ${ram.isClosed ? 'text-red-400' : 'text-slate-400'}`}>
-                                                    {ram.label}
-                                                </span>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-
-                                {/* SYSTEM PRESSURE Box */}
-                                <div className="bg-[#0f172a]/60 border border-slate-800/60 rounded-xl p-4 flex flex-col items-start justify-center">
-                                    <span className="text-[9px] font-black text-slate-500 uppercase tracking-widest mb-1">SYSTEM PRESSURE</span>
-                                    <span className="text-3xl font-black text-cyan-400 font-sans tracking-tight">{ (accumulatorPressure || 3000).toFixed(0) }</span>
-                                    <span className="text-xs text-cyan-400 font-bold uppercase tracking-wider mt-1">psi</span>
-                                </div>
-                            </div>
-
-                        </div>
-                    </div>
-                </div>
-
-                {/* Column 2 & 3: Pressure Stats & Kill Sheet (70% width on large screens) */}
-                <div className="lg:col-span-2 space-y-6">
-                    
-                    {/* Stat Cards Row */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                        
-                        {/* 1. ANNULAR Stat Card */}
-                        <div className="bg-[#121c30] border border-slate-800 rounded-[20px] p-6 shadow-lg border-l-4 border-l-[#00b4d8]">
-                            <span className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">
-                                ANNULAR PRESSURE
-                            </span>
-                            <div className="flex items-baseline gap-2">
-                                <span className="text-4xl font-black text-white font-sans tracking-tight">
-                                    {annularPressure.toFixed(0)}
-                                </span>
-                                <span className="text-xs font-bold text-[#00b4d8] uppercase tracking-wider">
-                                    psi
-                                </span>
-                            </div>
-                        </div>
-
-                        {/* 2. MANIFOLD Stat Card */}
-                        <div className="bg-[#121c30] border border-slate-800 rounded-[20px] p-6 shadow-lg border-l-4 border-l-[#8338ec]">
-                            <span className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">
-                                MANIFOLD PRESSURE
-                            </span>
-                            <div className="flex items-baseline gap-2">
-                                <span className="text-4xl font-black text-white font-sans tracking-tight">
-                                    {manifoldPressure.toFixed(0)}
-                                </span>
-                                <span className="text-xs font-bold text-[#8338ec] uppercase tracking-wider">
-                                    psi
-                                </span>
-                            </div>
-                        </div>
-
-                        {/* 3. ACCUMULATOR Stat Card */}
-                        <div className="bg-[#121c30] border border-slate-800 rounded-[20px] p-6 shadow-lg border-l-4 border-l-[#ff006e]">
-                            <span className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">
-                                ACCUMULATOR PRESSURE
-                            </span>
-                            <div className="flex items-baseline gap-2">
-                                <span className="text-4xl font-black text-white font-sans tracking-tight">
-                                    {accumulatorPressure.toFixed(0)}
-                                </span>
-                                <span className="text-xs font-bold text-[#ff006e] uppercase tracking-wider">
-                                    psi
-                                </span>
-                            </div>
-                        </div>
-
-                    </div>
+            <nav className="bop-sections" aria-label="Well Control sections">
+                {[['monitoring', 'BOP Monitoring'], ['testing', 'BOP Pressure Testing'], ['kill', 'Kill Sheet']].map(([id, label]) =>
+                    <button key={id} type="button" aria-pressed={section === id} onClick={() => setSection(id)}>{label}</button>)}
+            </nav>
+            {section !== 'kill' && <BopMonitoring section={section} />}
+            {section === 'kill' && <div>
 
                     {/* API RP 59 Well Control Kill Sheet */}
                     <div className="bg-[#121c30] border border-slate-800 rounded-[20px] p-6 shadow-2xl">
@@ -513,9 +307,7 @@ export default function BOP() {
                         </div>
                     </div>
 
-                </div>
-
-            </div>
+            </div>}
         </div>
     );
 }

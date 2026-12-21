@@ -1,0 +1,429 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+    Alert,
+    Box,
+    Button,
+    Chip,
+    Dialog,
+    DialogActions,
+    DialogContent,
+    DialogTitle,
+    Divider,
+    Grid,
+    Paper,
+    Snackbar,
+    Table,
+    TableBody,
+    TableCell,
+    TableContainer,
+    TableHead,
+    TableRow,
+    TextField,
+    Tooltip,
+    Typography,
+} from '@mui/material';
+import { alpha, useTheme } from '@mui/material/styles';
+import { CheckCircle, Clock, Database, Edit2, FileText, MapPin, Play, Plus, Ruler, Target } from 'lucide-react';
+import { createWell, endWell, getActiveWell, getWells } from '../api';
+
+const POLL_MS = 5000;
+const STATUS_COLOR = { planned: '#94a3b8', active: '#22c55e', complete: '#3b82f6', completed: '#3b82f6' };
+const STATUS_LABEL = { planned: 'Planned', active: 'Active', complete: 'Completed', completed: 'Completed' };
+
+function statusColor(status) {
+    return STATUS_COLOR[String(status || '').toLowerCase()] || '#64748b';
+}
+
+function StatusChip({ status }) {
+    const color = statusColor(status);
+    const label = STATUS_LABEL[String(status || '').toLowerCase()] || status || '--';
+    return (
+        <Chip
+            label={label}
+            size="small"
+            sx={{ bgcolor: alpha(color, 0.18), color, fontWeight: 'bold', height: 22, border: `1px solid ${color}` }}
+        />
+    );
+}
+
+function formatTimestamp(ts) {
+    if (!ts) return '--';
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '--';
+    return d.toLocaleString('en-US', {
+        month: 'short',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+    });
+}
+
+function secondsSince(ts, nowTick) {
+    if (!ts) return 0;
+    const start = new Date(ts).getTime();
+    if (!Number.isFinite(start)) return 0;
+    return Math.max(0, Math.floor((nowTick - start) / 1000));
+}
+
+function formatDuration(sec) {
+    const total = Number(sec);
+    if (!Number.isFinite(total)) return '--';
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+}
+
+function SummaryStat({ icon, label, value, color, sub }) {
+    return (
+        <Grid item xs={6} sm={4} md={2.4}>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.25 }}>
+                <Typography variant="caption" sx={{ color: 'text.secondary', display: 'flex', alignItems: 'center', gap: 0.5, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                    {icon} {label}
+                </Typography>
+                <Typography variant="h6" sx={{ color, fontWeight: 'bold', lineHeight: 1.2 }}>{value}</Typography>
+                {sub && <Typography variant="caption" sx={{ color: 'text.secondary' }}>{sub}</Typography>}
+            </Box>
+        </Grid>
+    );
+}
+
+const EMPTY_FORM = {
+    name: '',
+    api_number: '',
+    operator: '',
+    description: '',
+};
+
+export default function WellPage() {
+    const theme = useTheme();
+    const [wells, setWells] = useState([]);
+    const [activeWell, setActiveWell] = useState(null);
+    const [formOpen, setFormOpen] = useState(false);
+    const [completeTarget, setCompleteTarget] = useState(null);
+    const [nowTick, setNowTick] = useState(Date.now());
+    const [notification, setNotification] = useState({ open: false, message: '', severity: 'success' });
+    const [form, setForm] = useState(EMPTY_FORM);
+
+    const paperSx = { bgcolor: 'background.paper', border: `1px solid ${theme.palette.divider}` };
+    const headSx = { color: 'text.secondary', fontWeight: 'bold', borderColor: theme.palette.divider, whiteSpace: 'nowrap' };
+    const cellSx = { color: 'text.primary', borderColor: alpha(theme.palette.divider, 0.6) };
+    const fieldSx = {
+        bgcolor: 'background.default',
+        input: { color: theme.palette.text.primary },
+        textarea: { color: theme.palette.text.primary },
+        label: { color: theme.palette.text.secondary },
+        '.MuiOutlinedInput-notchedOutline': { borderColor: theme.palette.divider },
+    };
+
+    const showNote = (message, severity = 'success') => setNotification({ open: true, message, severity });
+
+    const refresh = useCallback(async () => {
+        const [active, list] = await Promise.all([getActiveWell(), getWells()]);
+        setActiveWell(active || null);
+        setWells(Array.isArray(list) ? list : []);
+    }, []);
+
+    useEffect(() => {
+        refresh();
+        const id = setInterval(refresh, POLL_MS);
+        return () => clearInterval(id);
+    }, [refresh]);
+
+    useEffect(() => {
+        if (!activeWell?.start_date) return undefined;
+        const id = setInterval(() => setNowTick(Date.now()), 1000);
+        return () => clearInterval(id);
+    }, [activeWell?.start_date]);
+
+    const hasActive = Boolean(activeWell);
+    const liveElapsed = useMemo(() => {
+        if (!activeWell?.start_date) return null;
+        return formatDuration(secondsSince(activeWell.start_date, nowTick));
+    }, [activeWell?.start_date, nowTick]);
+
+    const openCreate = () => {
+        setForm(EMPTY_FORM);
+        setFormOpen(true);
+    };
+
+    const setField = (key) => (e) => setForm((prev) => ({ ...prev, [key]: e.target.value }));
+
+    const submitForm = async () => {
+        if (!form.name.trim() || !form.api_number.trim() || !form.operator.trim()) {
+            showNote('Well name, API number, and operator are required', 'error');
+            return;
+        }
+        try {
+            await createWell({
+                name: form.name.trim(),
+                api_number: form.api_number.trim(),
+                operator: form.operator.trim(),
+                description: form.description.trim() || undefined,
+            });
+            setFormOpen(false);
+            showNote(`Well "${form.name.trim()}" created`);
+            refresh();
+        } catch (err) {
+            showNote(err?.response?.data?.detail || 'Failed to create well', 'error');
+        }
+    };
+
+    const completeWell = async () => {
+        if (!completeTarget) return;
+        try {
+            await endWell(completeTarget.id);
+            showNote(`Well "${completeTarget.name}" completed`);
+            setCompleteTarget(null);
+            refresh();
+        } catch (err) {
+            showNote(err?.response?.data?.detail || 'Failed to complete well', 'error');
+            setCompleteTarget(null);
+        }
+    };
+
+    return (
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 2, flexWrap: 'wrap' }}>
+                <Box>
+                    <Typography variant="h6" sx={{ fontWeight: 'bold', color: 'primary.main', display: 'flex', alignItems: 'center', gap: 1 }}>
+                        <MapPin size={22} /> Well Management
+                    </Typography>
+                    <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.5 }}>
+                        Plan, start and complete wells. In this E-1400-7 project the backend currently stores the core well fields only, while the page layout follows the AHWR workflow.
+                    </Typography>
+                </Box>
+                <Button variant="contained" startIcon={<Plus size={18} />} onClick={openCreate} sx={{ bgcolor: 'primary.main', color: theme.palette.primary.contrastText, textTransform: 'none', fontWeight: 'bold' }}>
+                    New Well
+                </Button>
+            </Box>
+
+            <Paper sx={{ ...paperSx, p: 0, overflow: 'hidden' }}>
+                {hasActive ? (
+                    <Box>
+                        <Box sx={{ p: 2.5, borderLeft: `4px solid ${STATUS_COLOR.active}` }}>
+                            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 2, flexWrap: 'wrap' }}>
+                                <Box sx={{ minWidth: 0 }}>
+                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+                                        <Typography variant="h5" sx={{ fontWeight: 'bold', color: 'text.primary', lineHeight: 1.2 }}>
+                                            {activeWell.name}
+                                        </Typography>
+                                        <StatusChip status="active" />
+                                    </Box>
+                                    <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.5 }}>
+                                        {[activeWell.api_number, activeWell.operator].filter(Boolean).join('  •  ') || '—'}
+                                    </Typography>
+                                </Box>
+                                <Button variant="contained" startIcon={<CheckCircle size={18} />} onClick={() => setCompleteTarget(activeWell)}
+                                    sx={{ bgcolor: STATUS_COLOR.complete, color: '#fff', textTransform: 'none', fontWeight: 'bold', '&:hover': { bgcolor: '#2563eb' } }}>
+                                    Complete Well
+                                </Button>
+                            </Box>
+
+                            <Grid container spacing={2} sx={{ mt: 1 }}>
+                                <Grid item xs={6} sm={3}>
+                                    <Typography variant="caption" sx={{ color: 'text.secondary', display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                                        <Clock size={13} /> Started
+                                    </Typography>
+                                    <Typography variant="body2" sx={{ color: 'text.primary', fontWeight: 'bold' }}>
+                                        {formatTimestamp(activeWell.start_date)}
+                                    </Typography>
+                                </Grid>
+                                <Grid item xs={6} sm={3}>
+                                    <Typography variant="caption" sx={{ color: 'text.secondary' }}>Elapsed</Typography>
+                                    <Typography variant="body2" sx={{ color: STATUS_COLOR.active, fontWeight: 'bold', fontVariantNumeric: 'tabular-nums' }}>
+                                        {liveElapsed || '--'}
+                                    </Typography>
+                                </Grid>
+                                <Grid item xs={6} sm={3}>
+                                    <Typography variant="caption" sx={{ color: 'text.secondary', display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                                        <Ruler size={13} /> API / UWI
+                                    </Typography>
+                                    <Typography variant="body2" sx={{ color: 'text.primary', fontWeight: 'bold' }}>
+                                        {activeWell.api_number || '--'}
+                                    </Typography>
+                                </Grid>
+                                <Grid item xs={6} sm={3}>
+                                    <Typography variant="caption" sx={{ color: 'text.secondary' }}>Status</Typography>
+                                    <Typography variant="body2" sx={{ color: 'text.primary', fontWeight: 'bold' }}>
+                                        {STATUS_LABEL.active}
+                                    </Typography>
+                                </Grid>
+                                {activeWell.description && (
+                                    <Grid item xs={12}>
+                                        <Typography variant="caption" sx={{ color: 'text.secondary' }}>Objective / Description</Typography>
+                                        <Typography variant="body2" sx={{ color: 'text.primary' }}>{activeWell.description}</Typography>
+                                    </Grid>
+                                )}
+                            </Grid>
+                        </Box>
+
+                        <Divider sx={{ borderColor: theme.palette.divider }} />
+                        <Box sx={{ px: 2.5, py: 2, bgcolor: alpha(theme.palette.primary.main, 0.04) }}>
+                            <Grid container spacing={2}>
+                                <SummaryStat icon={<Clock size={16} />} label="Duration" value={liveElapsed || '--'} color={theme.palette.primary.main} />
+                                <SummaryStat icon={<Database size={16} />} label="Well ID" value={activeWell.id ?? '--'} color={theme.palette.primary.main} />
+                                <SummaryStat icon={<FileText size={16} />} label="Operator" value={activeWell.operator || '--'} color={STATUS_COLOR.active} />
+                                <SummaryStat icon={<Ruler size={16} />} label="API Number" value={activeWell.api_number || '--'} color={STATUS_COLOR.complete} />
+                                <SummaryStat icon={<Target size={16} />} label="Telemetry Scope" value="Active Well" color="#f59e0b" sub="Reports and EDR are tied to the active well selection" />
+                            </Grid>
+                        </Box>
+                    </Box>
+                ) : (
+                    <Box sx={{ p: 4, textAlign: 'center' }}>
+                        <MapPin size={28} style={{ color: theme.palette.text.secondary, opacity: 0.6 }} />
+                        <Typography variant="body1" sx={{ color: 'text.secondary', mt: 1 }}>
+                            No active well — create a new one below to get started.
+                        </Typography>
+                    </Box>
+                )}
+            </Paper>
+
+            <Paper sx={paperSx}>
+                <Box sx={{ p: 2 }}>
+                    <Typography variant="subtitle1" sx={{ fontWeight: 'bold', color: 'primary.main', display: 'flex', alignItems: 'center', gap: 1 }}>
+                        <Target size={18} /> Well History
+                    </Typography>
+                </Box>
+                <TableContainer>
+                    <Table size="small">
+                        <TableHead>
+                            <TableRow>
+                                <TableCell sx={headSx}>Well</TableCell>
+                                <TableCell sx={headSx}>Status</TableCell>
+                                <TableCell sx={headSx}>API Number</TableCell>
+                                <TableCell sx={headSx}>Operator</TableCell>
+                                <TableCell sx={headSx}>Started</TableCell>
+                                <TableCell sx={headSx}>Completed</TableCell>
+                                <TableCell sx={headSx} align="right">Duration</TableCell>
+                                <TableCell sx={headSx} align="right">Actions</TableCell>
+                            </TableRow>
+                        </TableHead>
+                        <TableBody>
+                            {wells.map((well) => {
+                                const duration = well.start_date
+                                    ? formatDuration(secondsSince(well.start_date, well.end_date ? new Date(well.end_date).getTime() : nowTick))
+                                    : '--';
+                                const isActive = String(well.status || '').toLowerCase() === 'active';
+                                return (
+                                    <TableRow key={well.id} hover>
+                                        <TableCell sx={cellSx}>
+                                            <Typography variant="body2" sx={{ fontWeight: 'bold', color: 'text.primary' }}>{well.name}</Typography>
+                                            {well.description && <Typography variant="caption" sx={{ color: 'text.secondary' }}>{well.description}</Typography>}
+                                        </TableCell>
+                                        <TableCell sx={cellSx}><StatusChip status={well.status} /></TableCell>
+                                        <TableCell sx={cellSx}>{well.api_number || '--'}</TableCell>
+                                        <TableCell sx={cellSx}>{well.operator || '--'}</TableCell>
+                                        <TableCell sx={cellSx}>{formatTimestamp(well.start_date)}</TableCell>
+                                        <TableCell sx={cellSx}>{formatTimestamp(well.end_date)}</TableCell>
+                                        <TableCell sx={cellSx} align="right">{duration}</TableCell>
+                                        <TableCell sx={cellSx} align="right">
+                                            <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                                                {isActive ? (
+                                                    <Button size="small" variant="outlined" startIcon={<CheckCircle size={14} />} onClick={() => setCompleteTarget(well)}
+                                                        sx={{ color: STATUS_COLOR.complete, borderColor: alpha(STATUS_COLOR.complete, 0.5), textTransform: 'none' }}>
+                                                        Complete
+                                                    </Button>
+                                                ) : (
+                                                    <Tooltip title="Current backend creates wells directly as active, so planned/start flow is not available here yet.">
+                                                        <span>
+                                                            <Button size="small" variant="outlined" disabled startIcon={<Play size={14} />}
+                                                                sx={{ textTransform: 'none', borderColor: theme.palette.divider }}>
+                                                                Start
+                                                            </Button>
+                                                        </span>
+                                                    </Tooltip>
+                                                )}
+                                                <Tooltip title="Extended edit fields from AHWR are not stored in this backend yet.">
+                                                    <span>
+                                                        <Button size="small" variant="outlined" disabled startIcon={<Edit2 size={14} />}
+                                                            sx={{ color: 'primary.main', borderColor: theme.palette.divider, textTransform: 'none' }}>
+                                                            Edit
+                                                        </Button>
+                                                    </span>
+                                                </Tooltip>
+                                            </Box>
+                                        </TableCell>
+                                    </TableRow>
+                                );
+                            })}
+                            {wells.length === 0 && (
+                                <TableRow>
+                                    <TableCell colSpan={8} align="center" sx={{ color: 'text.secondary', py: 4, borderColor: alpha(theme.palette.divider, 0.6) }}>
+                                        No wells yet. Create one to get started.
+                                    </TableCell>
+                                </TableRow>
+                            )}
+                        </TableBody>
+                    </Table>
+                </TableContainer>
+            </Paper>
+
+            <Paper sx={{ ...paperSx, p: 2 }}>
+                <Typography variant="subtitle1" sx={{ fontWeight: 'bold', color: 'primary.main', display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+                    <Database size={18} /> Well Data & Reporting
+                </Typography>
+                <Alert severity="info" variant="outlined">
+                    This page now follows the AHWR well-management layout more closely. Full AHWR report/archive tabs need additional backend endpoints that are not present in this E-1400-7 project yet.
+                </Alert>
+            </Paper>
+
+            <Dialog open={formOpen} onClose={() => setFormOpen(false)} maxWidth="md" fullWidth
+                PaperProps={{ sx: { bgcolor: 'background.paper', color: 'text.primary', backgroundImage: 'none' } }}>
+                <DialogTitle sx={{ color: 'primary.main', fontWeight: 'bold' }}>
+                    New Well
+                </DialogTitle>
+                <DialogContent>
+                    <Grid container spacing={2} sx={{ mt: 0.5 }}>
+                        <Grid item xs={12} sm={6}>
+                            <TextField label="Well name" required fullWidth size="small" autoFocus value={form.name} onChange={setField('name')} sx={fieldSx} />
+                        </Grid>
+                        <Grid item xs={12} sm={6}>
+                            <TextField label="UWI / API" required fullWidth size="small" value={form.api_number} onChange={setField('api_number')} sx={fieldSx} />
+                        </Grid>
+                        <Grid item xs={12} sm={6}>
+                            <TextField label="Operator" required fullWidth size="small" value={form.operator} onChange={setField('operator')} sx={fieldSx} />
+                        </Grid>
+                        <Grid item xs={12} sm={6}>
+                            <TextField label="Status Flow" fullWidth size="small" disabled value="Backend creates wells directly as active" sx={fieldSx} />
+                        </Grid>
+                        <Grid item xs={12}>
+                            <TextField label="Objective / Description" fullWidth size="small" multiline minRows={2} value={form.description} onChange={setField('description')} sx={fieldSx} />
+                        </Grid>
+                    </Grid>
+                </DialogContent>
+                <DialogActions sx={{ px: 3, pb: 2 }}>
+                    <Button onClick={() => setFormOpen(false)} sx={{ color: 'text.secondary' }}>Cancel</Button>
+                    <Button onClick={submitForm} variant="contained"
+                        sx={{ bgcolor: 'primary.main', color: theme.palette.primary.contrastText, '&:hover': { bgcolor: 'primary.dark' } }}>
+                        Create Well
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
+            <Dialog open={Boolean(completeTarget)} onClose={() => setCompleteTarget(null)}
+                PaperProps={{ sx: { bgcolor: 'background.paper', color: 'text.primary', backgroundImage: 'none', minWidth: 380 } }}>
+                <DialogTitle sx={{ fontWeight: 'bold' }}>Complete Well</DialogTitle>
+                <DialogContent>
+                    <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+                        Complete <strong style={{ color: theme.palette.text.primary }}>{completeTarget?.name}</strong>? This logs the end time for the well in this project.
+                    </Typography>
+                </DialogContent>
+                <DialogActions sx={{ px: 3, pb: 2 }}>
+                    <Button onClick={() => setCompleteTarget(null)} sx={{ color: 'text.secondary' }}>Cancel</Button>
+                    <Button onClick={completeWell} variant="contained"
+                        sx={{ bgcolor: STATUS_COLOR.complete, color: '#fff', '&:hover': { bgcolor: '#2563eb' } }}>
+                        Complete Well
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
+            <Snackbar open={notification.open} autoHideDuration={4000} onClose={() => setNotification((n) => ({ ...n, open: false }))}>
+                <Alert severity={notification.severity} variant="filled" onClose={() => setNotification((n) => ({ ...n, open: false }))}>
+                    {notification.message}
+                </Alert>
+            </Snackbar>
+        </Box>
+    );
+}

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import RigShell, { Badge, Card, Empty, Kpi, Loading } from './RigShell';
 import { apiErr, apiPost, useEffective, useRigAnalytics } from './rigApi';
 import { Breakdown, OperationTimeline } from './charts';
-import { OP_COLORS, fmt, fmtDur, fmtTime } from './format';
+import { OP_COLORS, fmt, fmtDur, fmtTime, isNum } from './format';
 
 export const NPT_REASONS = ['Equipment repair - rig', 'Equipment repair - third party', 'Waiting on materials', 'Waiting on weather', 'Hole problem', 'Well control', 'Fishing', 'Other'];
 
@@ -36,22 +36,28 @@ export default function RigNpt({ part = 'all' }) {
     const show = k => part === 'all' || (PARTS[part] || []).includes(k);
     const { data, loading, error, refresh, selection } = useRigAnalytics();
     const npt = data?.npt_events || [];
-    const nptS = npt.reduce((s, r) => s + (r.payload.duration_s || 0), 0);
-    const byReason = npt.reduce((m, r) => { const k = r.payload.reason || 'Unspecified'; m[k] = (m[k] || 0) + (r.payload.duration_s || 0); return m; }, {});
+    // time inside the selected period only (an event crossing the period edge counts for its overlap - same as Rig Performance)
+    const inWin = r => (isNum(r.overlap_s) ? r.overlap_s : (r.payload.duration_s || 0));
+    const nptS = npt.reduce((s, r) => s + inWin(r), 0);
+    const byReason = npt.reduce((m, r) => { const k = r.payload.reason || 'Unspecified'; m[k] = (m[k] || 0) + inWin(r); return m; }, {});
     const totals = Object.fromEntries((data?.operation_totals || []).map(t => [t.op, t.duration_s]));
     const span = data ? data.stop - data.start : 0;
-    const drilling = (totals.DRILLING_ROTARY || 0) + (totals.DRILLING_SLIDE || 0);
+    const drilling = (totals.DRILLING_ROTARY || 0) + (totals.DRILLING_SLIDE || 0) + (totals.DRILLING_UNKNOWN || 0);
+    const covered = data?.quality?.covered_s;
+    const iltTargets = isNum(data?.config?.connection_target_min) || isNum(data?.config?.trip_rate_target_mph);
     return <RigShell title="Rig time & NPT" data={data} loading={loading} error={error} refresh={refresh} selection={selection}>
         <Loading data={data} loading={loading} error={error} />
         {data && <>
             {show('kpi') && <>
             <div className="ra-kpis">
                 <Kpi label="Period" value={fmtDur(span)} sub={`${fmt(data.quality.coverage_pct, 0)}% covered by data`} />
-                <Kpi label="Drilling time" value={fmtDur(drilling)} sub={span ? `${fmt(100 * drilling / span, 0)}% of period` : ''} />
-                <Kpi label="Connection time" value={fmtDur(data.connections?.total_s)} sub={`${data.connections?.count || 0} connections`} />
-                <Kpi label="NPT (recorded)" value={fmtDur(nptS)} sub={`${npt.length} event(s) entered by the crew`} info="NPT is only what people record with a reason. It is never inferred from sensor data." />
+                <Kpi label="Drilling time" value={fmtDur(drilling)} sub={covered ? `${fmt(100 * drilling / covered, 0)}% of time with data` : '--'} />
+                <Kpi label="Connection time" value={fmtDur(data.connections?.total_s)} sub={data.connections ? `${data.connections.count ?? '--'} connections` : '--'} />
+                <Kpi label="NPT (recorded)" value={fmtDur(nptS)} sub={`${npt.length} event(s) entered by the crew · time inside this period`} info="NPT is only what people record with a reason. It is never inferred from sensor data." />
                 <Kpi label="Unknown / no data" value={`${fmtDur(totals.UNKNOWN || 0)} / ${fmtDur(totals.NO_DATA || 0)}`} sub="Not classified" tone={(totals.NO_DATA || 0) > 0 ? 'warn' : undefined} />
-                <Kpi label="Invisible lost time" value="Not calculated" sub="Needs approved performance targets" tone="muted" info="ILT compares actual against approved benchmark durations. None are configured, and none are invented." />
+                {iltTargets
+                    ? <Kpi label="Invisible lost time" value="See Rig Performance" sub="Calculated against the approved targets (ILT-NPT tab)" tone="muted" info="ILT compares actual connection / trip time against the approved targets in Configure › Thresholds. It is calculated on the Rig Performance page." />
+                    : <Kpi label="Invisible lost time" value="Not calculated" sub="Needs approved performance targets" tone="muted" info="ILT compares actual against approved benchmark durations. None are configured, and none are invented." />}
             </div>
             </>}
             <div className={part === 'all' ? 'ra-grid ra-grid-ov' : 'ra-grid'}>

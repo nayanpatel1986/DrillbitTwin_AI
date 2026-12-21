@@ -4,8 +4,9 @@ import { apiErr, apiPost, apiPut, api, changeMode, downloadTemplate, restartDemo
 import { NPT_REASONS } from './RigNpt';
 import { RIG_TARGET_FIELDS } from '../rigAnalyticsConfig';
 import { STATUS_TONE, fmt, fmtDate, fmtTime, isNum } from './format';
+import QuickSetup from './QuickSetup';
 
-const SUBTABS = ['Data source', 'Rig profile', 'Thresholds', 'Well programme', 'Well management', 'Records', 'Offset wells', 'Requirements'];
+const SUBTABS = ['Quick setup', 'Data source', 'Rig profile', 'Thresholds', 'Well programme', 'Well management', 'Records', 'Offset wells', 'Requirements'];
 
 // ------------------------------------------------------------------ data source
 function DataSource() {
@@ -82,7 +83,12 @@ const GROUPS = [
         ['wob_on', 'WOB on above', 't'], ['wob_off', 'WOB off below', 't'], ['rpm_on', 'Rotating above', 'rpm'], ['rpm_off', 'Not rotating below', 'rpm'],
         ['spm_on', 'Pumping above', 'spm'], ['spm_off', 'Pumps off below', 'spm'], ['flow_on', 'Flow on above', 'gpm'], ['flow_off', 'Flow off below', 'gpm'],
         ['spp_on', 'Pressure on above', 'psi'], ['spp_off', 'Pressure off below', 'psi'], ['bit_move_mpm', 'Bit moving above', 'm/min'],
-        ['min_state_s', 'Minimum state duration', 's'], ['gap_s', 'Data gap after', 's']]],
+        ['bit_move_off_mpm', 'Bit stopped below', 'm/min'], ['state_hold_s', 'Hold state through a missing reading for', 's'],
+        ['bit_below_hole_tol_m', 'Bit deeper than hole depth = invalid beyond', 'm'], ['bit_stuck_s', 'Bit depth frozen if constant (block moving, out of slips) for', 's'],
+        ['min_state_s', 'Minimum state duration', 's'], ['gap_s', 'Data gap after', 's'], ['kpi_min_classified_pct', 'Efficiency KPIs need classified time of at least', '% of period']]],
+    ['Sensor warnings (shown on Rig Analytics pages; off until approved values are entered)', [['warn_wob_over_hookload_t', 'Warn when WOB exceeds hook load by more than', 't (e.g. 2)'],
+        ['warn_wob_offbottom_t', 'Warn when WOB is above', 't (e.g. 5) ...'], ['warn_wob_offbottom_m', '... with the bit off bottom more than', 'm (e.g. 3)'],
+        ['warn_return_zero_flow_lpm', 'Warn when return flow is 0 % while flow in is above', 'L/min (e.g. 500)'], ['warn_return_zero_s', '... for at least', 's (e.g. 120)']]],
     ['Connections', [['connection_target_min', 'Approved connection target', 'min'], ['connection_min_s', 'Shortest connection', 's'], ['connection_max_s', 'Longest connection', 's'],
         ['connection_max_offbottom_m', 'Max bit lift during connection', 'm'], ['slips_hookload_t', 'In slips when hook load below (optional)', 't']]],
     ['Trips', [['trip_offbottom_m', 'Trip when bit more than', 'm off bottom'], ['trip_min_s', 'Minimum trip duration', 's'], ['stand_length_m', 'Stand length', 'm'], ['long_stationary_s', 'Exclude stationary periods longer than', 's']]],
@@ -116,6 +122,52 @@ const GROUPS = [
         ['acc_tol_depth_m', 'Hole depth vs crew record', 'm'], ['acc_tol_rop_pct', 'ROP sensor vs depth-derived', '%'], ['acc_tol_spp_pct', 'SPP vs hydraulics model', '%'], ['acc_tol_td_pct', 'ROB hook load vs T&D model', '%']]],
 ];
 const TANKS = [['tank1', 'Tank 1'], ['tank2', 'Tank 2'], ['tank3', 'Tank 3'], ['trip_tank', 'Trip tank']];
+
+// Operational alerts (Drilling Overview): the configuration path. Server = values as saved on THIS PC, with their source and
+// prerequisites; edits here are saved with "Save as new revision". A rule can be switched on only when everything it needs is set
+// and an approver is named. Approved limits are never filled in automatically.
+const ALERT_SELECT = { trip_pipe_fill: [['', 'Not set'], ['open', 'Open-end (pipe fills / drains)'], ['closed', 'Closed-end (float / wet)']] };
+const ALERT_ELSEWHERE = { active_tanks: 'tick tanks under "Mud volume" (trip tank NOT ticked)', slips_in_codes: 'set under "Connections" (0 on this rig)' };
+function alertValue(d, k) {
+    if (k === 'active_tanks') return (d.active_tanks || []).length ? d.active_tanks.join(', ') : null;
+    if (k === 'slips_in_codes') return String(d.slips_in_codes || '').trim() || null;
+    return d[k] ?? null;
+}
+function AlertRulesCard({ d, setD, num, ro, savedAt }) {
+    const q = useApiGet('/analytics/alerts/config', {}, [savedAt]);
+    const rules = q.data?.rules || [];
+    const rc = id => (d.alert_rules || {})[id] || {};
+    const setRc = (id, patch) => setD(x => ({ ...x, alert_rules: { ...(x.alert_rules || {}), [id]: { ...((x.alert_rules || {})[id] || {}), ...patch } } }));
+    const pre = q.data?.prerequisites || {};
+    return <Card title="Operational alerts (Drilling Overview, beside the bit)" info="Each alert runs only when its approved settings are entered, its prerequisites are met and it is switched on with an approver named. Nothing is assumed: an empty setting keeps that alert off. Values and sources shown are this PC's saved configuration.">
+        {q.error && <p className="ra-err">{q.error}</p>}
+        <p className="ra-foot">Prerequisites on this PC: bit/BHA record with drill-pipe OD/ID: <b>{pre.string_record ? 'yes' : 'missing'}</b> · hook-load zero check: <b>{pre.hookload_zero || 'not checked yet'}</b>{pre.hookload_zero_detail ? ` (${pre.hookload_zero_detail})` : ''}.
+            Torque, return-flow and model-based alerts stay unavailable: {(q.data?.unavailable || []).map(u => u.title).join(', ')}.</p>
+        <div className="ra-table-wrap"><table className="ra-table ra-alerts-cfg"><thead><tr><th>Operational alert</th><th>Required setting (unit)</th><th>Value</th><th>Saved value / source</th><th>Missing</th><th>Ready</th><th>Switch on</th><th>Approved by / reference / operator instruction</th></tr></thead>
+            <tbody>{rules.map(r => {
+                const preOk = !r.missing.some(m => /record|Signal not mapped|zero check/.test(m));
+                const canOn = preOk && !!(rc(r.id).approved_by || '').trim();   // the server still keeps it off until every setting is saved
+                return r.settings.map((s_, i) => <tr key={r.id + s_.key}>
+                    {i === 0 && <td rowSpan={r.settings.length}><b>{r.title}</b><br /><small>{r.phase} · {r.kind === 'limit' ? 'Limit exceeded' : 'Abnormal trend'}</small></td>}
+                    <td>{s_.label} <small>({s_.unit})</small></td>
+                    <td>{ALERT_ELSEWHERE[s_.key] ? <small>{alertValue(d, s_.key) || '—'} · {ALERT_ELSEWHERE[s_.key]}</small>
+                        : ALERT_SELECT[s_.key] ? <select disabled={ro} value={d[s_.key] || ''} onChange={e => setD({ ...d, [s_.key]: e.target.value || null })}>{ALERT_SELECT[s_.key].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+                            : <input type="number" step="any" min="0" disabled={ro} value={d[s_.key] ?? ''} placeholder="not set" onChange={e => num(s_.key, e.target.value)} />}</td>
+                    <td><small>{s_.set ? `${Array.isArray(s_.value) ? s_.value.join(', ') : s_.value} · ${s_.source || ''}` : 'not set'}</small></td>
+                    {i === 0 && <td rowSpan={r.settings.length}><small>{r.missing.length ? r.missing.join('; ') : '—'}</small></td>}
+                    {i === 0 && <td rowSpan={r.settings.length}><Badge tone={r.ready ? 'ok' : 'warn'}>{r.ready ? 'Ready' : 'Not ready'}</Badge>{r.enabled && <><br /><Badge tone="ok">Enabled</Badge></>}</td>}
+                    {i === 0 && <td rowSpan={r.settings.length}><input type="checkbox" disabled={ro || (!canOn && !rc(r.id).enabled)} checked={!!rc(r.id).enabled} title={canOn ? '' : 'Enter the required settings and the approver first'}
+                        onChange={e => setRc(r.id, { enabled: e.target.checked })} /></td>}
+                    {i === 0 && <td rowSpan={r.settings.length}><input disabled={ro} placeholder="approved by" value={rc(r.id).approved_by || ''} onChange={e => setRc(r.id, { approved_by: e.target.value })} />
+                        <input disabled={ro} placeholder="reference (e.g. well programme section)" value={rc(r.id).reference || ''} onChange={e => setRc(r.id, { reference: e.target.value })} />
+                        <input disabled={ro} placeholder="approved operator check (optional)" value={rc(r.id).instruction || ''} onChange={e => setRc(r.id, { instruction: e.target.value })} />
+                        <input type="number" min="0" disabled={ro} placeholder="escalate to critical after (s, optional)" value={rc(r.id).escalate_after_s ?? ''} onChange={e => setRc(r.id, { escalate_after_s: e.target.value === '' ? null : Number(e.target.value) })} /></td>}
+                </tr>);
+            })}</tbody></table></div>
+        <p className="ra-foot">"Saved value / source" and "Ready" update after "Save as new revision". Method settings (freshness {q.data?.method?.alert_fresh_s ?? '—'} s, steady pump band {q.data?.method?.alert_pump_steady_pct ?? '—'} %,
+            baseline stands {q.data?.method?.alert_baseline_stands ?? '—'}, cooldown {q.data?.method?.alert_cooldown_s ?? '—'} s) are detection settings, not limits.</p>
+    </Card>;
+}
 
 function Thresholds() {
     const { sel, role, mode } = useEffective();
@@ -155,6 +207,7 @@ function Thresholds() {
     return <form onSubmit={save}>
         <div className="ra-config-bar"><span>Rig <b>{q.data.rig.replace(/^rig:/, '')}</b> · {mode === 'demo' ? 'DEMO configuration (sample values, stored separately)' : 'real configuration'} · active revision {q.data.active_revision ? `r${q.data.active_revision.revision} from ${fmtTime(q.data.active_revision.effective_from, true)}` : 'none (defaults)'}</span>
             {!ro && <button type="submit" className="is-primary">Save as new revision</button>}{msg && <b>{msg}</b>}</div>
+        <AlertRulesCard d={d} setD={setD} num={num} ro={ro} savedAt={q.data} />
         <div className="ra-grid ra-grid-3">
             {GROUPS.map(([title, fields]) => <Card key={title} title={title}><div className="ra-fields">
                 {fields.map(([k, l, u]) => <label className="ra-field" key={k}><span>{l}<small>{u}</small></span>
@@ -164,7 +217,7 @@ function Thresholds() {
                 {title === 'Predictive: limits & cost inputs' && <>{[['cost_currency', 'Cost currency label', 'e.g. USD, INR'], ['optimization_goal', 'Optimization goal (text)', 'shown on Predictive']].map(([k, l, h]) =>
                     <label className="ra-field" key={k}><span>{l}<small>{h}</small></span><input disabled={ro} maxLength={40} value={d[k] ?? ''} placeholder="not set" onChange={e => setD({ ...d, [k]: e.target.value || null })} /></label>)}</>}
                 {title === 'Depth, ROP & MSE' && <label className="ra-field"><span>Torque tag unit (verified)<small>MSE stays off until set</small></span>
-                    <select disabled={ro} value={d.torque_unit || ''} onChange={e => setD({ ...d, torque_unit: e.target.value || null })}><option value="">Not verified</option><option value="kNm">kN·m</option><option value="Nm">N·m</option><option value="ft-lbf">ft-lbf</option></select></label>}
+                    <select disabled={ro} value={d.torque_unit || ''} onChange={e => setD({ ...d, torque_unit: e.target.value || null })}><option value="">Not verified</option><option value="kNm">kN·m</option><option value="daNm">daN·m</option><option value="Nm">N·m</option><option value="ft-lbf">ft-lbf</option></select></label>}
                 {title === 'Trip sheet & pump-stop flowback' && <label className="ra-field"><span>Pipe-fill assumption for expected displacement<small>open-end = steel only; closed-end = float / wet pull</small></span>
                     <select disabled={ro} value={d.trip_pipe_fill || ''} onChange={e => setD({ ...d, trip_pipe_fill: e.target.value || null })}><option value="">Not set (no deviation computed)</option><option value="open">Open-end (pipe fills / drains)</option><option value="closed">Closed-end (float / wet)</option></select></label>}
                 {title === 'Mud volume' && <fieldset className="ra-checks"><legend>Active system tanks</legend>{TANKS.map(([k, l]) => <label key={k}>
@@ -606,10 +659,11 @@ function LocalModelCard() {
 
 export default function RigConfig() {
     const analytics = useRigAnalytics();
-    const [tab, setTab] = useState(() => { try { return window.sessionStorage.getItem('ra.config.tab') || 'Data source'; } catch { return 'Data source'; } });
+    const [tab, setTab] = useState(() => { try { return window.sessionStorage.getItem('ra.config.tab') || 'Quick setup'; } catch { return 'Quick setup'; } });
     const pick = t => { setTab(t); try { window.sessionStorage.setItem('ra.config.tab', t); } catch { /* optional */ } };
     return <RigShell title="Configure" data={analytics.data} loading={analytics.loading} error={analytics.error} refresh={analytics.refresh} selection={analytics.selection} hideSummary>
         <div className="ra-chips ra-subtabs">{SUBTABS.map(t => <button key={t} type="button" aria-pressed={tab === t} onClick={() => pick(t)}>{t}</button>)}</div>
+        {tab === 'Quick setup' && <QuickSetup go={pick} />}
         {tab === 'Data source' && <DataSource />}
         {tab === 'Rig profile' && <RigProfile />}
         {tab === 'Thresholds' && <Thresholds />}

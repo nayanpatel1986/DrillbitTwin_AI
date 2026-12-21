@@ -35,8 +35,9 @@ except Exception:  # pragma: no cover
     ZoneInfo = None
 
 from services import drillstring as dsm
+from services.drilling_analytics import validated_footage
 
-CAT_OF_OP = {"DRILLING_ROTARY": "drilling", "DRILLING_SLIDE": "drilling", "CONNECTION": "connection", "TRIP_IN": "trip",
+CAT_OF_OP = {"DRILLING_ROTARY": "drilling", "DRILLING_SLIDE": "drilling", "DRILLING_UNKNOWN": "drilling", "CONNECTION": "connection", "TRIP_IN": "trip",
              "TRIP_OUT": "trip", "CIRCULATING": "circulation", "REAMING": "reaming", "STATIONARY": "other", "UNKNOWN": "unknown"}
 CAT_LABEL = {"drilling": "Drilling", "connection": "Connections", "trip": "Trips", "circulation": "Circulation", "reaming": "Reaming",
              "ilt": "ILT", "npt": "NPT", "other": "Other (stationary)", "unknown": "Unclassified", "no_data": "No data"}
@@ -285,22 +286,26 @@ def build(rows: List[Dict[str, Any]], ops: List[str], analysis: Dict[str, Any], 
         npt = tot.get("npt", 0.0)
         ilt = tot.get("ilt", 0.0)
         dist = [{"key": k, "label": CAT_LABEL[k], "s": _r(tot.get(k, 0.0), 0), "pct": _pct(tot.get(k, 0.0), span)} for k in CAT_ORDER if tot.get(k, 0.0) > 0.5]
-        meters = 0.0
-        prev = None
-        max_rop = cfg.get("max_rop_mph") or 250.0
-        for r in rows:
-            if r["t"] < a or r["t"] > b or r.get("depth") is None:
-                continue
-            if prev is not None:
-                dd, dt = r["depth"] - prev[1], r["t"] - prev[0]
-                if 0 < dd and dt > 0 and dd <= max(0.5, max_rop * dt / 3600.0 * 1.5):
-                    meters += dd
-            prev = (r["t"], r["depth"])
+        # same validated footage as the Drilling page (hole-depth high-water mark; rises across data gaps not counted)
+        idx = [i for i in range(n) if a <= times[i] <= b]
+        fcfg = {**cfg, "gap_s": gap}
+        fcfg.setdefault("max_rop_mph", 250.0)
+        fcfg.setdefault("depth_reset_m", 1.0)
+        fp = validated_footage([rows[i] for i in idx], [ops[i] for i in idx], fcfg) if idx else None
+        meters = (fp["drilling_m"] + fp["other_m"]) if fp else 0.0
+        meters_gap = fp["gap_m"] if fp else None
         eq_npt = 0.0
         for x in npt_recs:
             if str(x["reason"]).lower().startswith("equipment"):
                 eq_npt += overlap(max(x["start"], a), min(x["end"], b), [(a, b)])
         other = tot.get("other", 0.0) + tot.get("unknown", 0.0)
+        # efficiency KPIs only when enough of the window is classified (not unknown and not without data)
+        classified = max(0.0, span - tot.get("no_data", 0.0) - tot.get("unknown", 0.0))
+        min_pct = cfg.get("kpi_min_classified_pct")
+        min_pct = 80.0 if min_pct is None else float(min_pct)
+        enough = span > 0 and 100.0 * classified / span >= min_pct
+        eff_note = None if enough else (f"Insufficient data: {_pct(classified, span) or 0:g} % of the period is classified "
+                                        f"(needs at least {min_pct:g} %; unknown {_r(tot.get('unknown', 0.0) / 60, 0)} min, no data {_r(tot.get('no_data', 0.0) / 60, 0)} min)")
         cw = [c for c in conn_rows if a <= c["start"] < b]
         tw = [t for t in trip_rows if a <= t["start"] < b or (t["start"] < a <= t["end"])]
         c_tot = sum(c["actual_s"] for c in cw)
@@ -309,10 +314,11 @@ def build(rows: List[Dict[str, Any]], ops: List[str], analysis: Dict[str, Any], 
         t_tot = sum(t["actual_s"] for t in t_done)
         t_eff = _pct(sum(min(t["actual_s"], t["benchmark_s"]) for t in t_done), t_tot) if t_tot else None
         return {"start": a, "stop": b, "span_s": _r(span, 0), "covered_s": _r(covered, 0), "no_data_s": _r(tot.get("no_data", 0.0), 0),
-                "npt_s": _r(npt, 0), "ilt_s": _r(ilt, 0), "meters": _r(meters, 1),
-                "rig_efficiency_pct": _pct(covered - npt - ilt, covered) if covered > 0 else None,
+                "npt_s": _r(npt, 0), "ilt_s": _r(ilt, 0), "meters": _r(meters, 1), "meters_gap_unattributed": _r(meters_gap, 1),
+                "rig_efficiency_pct": _pct(covered - npt - ilt, covered) if covered > 0 and enough else None,
+                "classified_pct": _pct(classified, span), "efficiency_note": eff_note,
                 "connection_efficiency_pct": c_eff, "trip_efficiency_pct": t_eff,
-                "utilization_pct": _pct(covered - npt - other, covered) if covered > 0 else None,
+                "utilization_pct": _pct(covered - npt - other, covered) if covered > 0 and enough else None,
                 "equipment_availability_pct": _pct(covered - eq_npt, covered) if covered > 0 else None,
                 "productive_pct": _pct(sum(tot.get(k, 0.0) for k in ACTIVE), covered) if covered > 0 else None,
                 "npt_pct": _pct(npt, covered), "ilt_pct": _pct(ilt, covered), "distribution": dist,

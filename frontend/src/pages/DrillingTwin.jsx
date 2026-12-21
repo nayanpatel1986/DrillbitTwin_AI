@@ -13,6 +13,7 @@ import { convertUnitValue, DisplayUnitMenu, getUnitFamily, readDisplayUnitPrefer
 import { canAccessCalibration, getStoredRole, isViewer } from '../auth';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
+import { subscribeLive } from '../liveSocket';
 
 // Reusable Card component with a dark layout props via forwardRef
 const Card = React.forwardRef(({ title, children, className = '', contentClassName = '', style, customHeader, dragEnabled = false, ...props }, ref) => (
@@ -282,49 +283,15 @@ export default function DrillingTwin() {
 
     // Listen to real-time layout changes broadcasted by other admin actions via WebSocket
     useEffect(() => {
-        let ws;
-        let reconnectTimeout;
-        let isDestroyed = false;
-
-        const connect = () => {
-            if (isDestroyed) return;
-            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-            const host = window.location.host;
-            const token = localStorage.getItem('token');
-            if (!token) return;
-
-            ws = new WebSocket(`${protocol}//${host}/ws/realtime?token=${token}`);
-
-            ws.onmessage = (event) => {
-                try {
-                    const message = JSON.parse(event.data);
-                    if (message._type === 'preference_updated' && message.key === TWIN_LAYOUT_STORAGE_KEY) {
+        // Layout changes from other screens arrive on the shared live connection (one per browser tab).
+        return subscribeLive({
+            onMessage: (message) => {
+                if (message?._type === 'preference_updated' && message.key === TWIN_LAYOUT_STORAGE_KEY) {
                         console.log("🔄 Real-time Layout Update Received:", message.value);
                         setWidgets(mergeWidgetsWithSavedLayout(defaultWidgets, message.value));
-                    }
-                } catch (err) {
-                    // Ignore parse errors
                 }
-            };
-
-            ws.onclose = () => {
-                if (!isDestroyed) {
-                    reconnectTimeout = setTimeout(connect, 3000);
-                }
-            };
-
-            ws.onerror = () => {
-                if (ws) ws.close();
-            };
-        };
-
-        connect();
-
-        return () => {
-            isDestroyed = true;
-            if (ws) ws.close();
-            if (reconnectTimeout) clearTimeout(reconnectTimeout);
-        };
+            },
+        });
     }, []);
 
     const gridLayoutItems = widgets.map(widget => ({

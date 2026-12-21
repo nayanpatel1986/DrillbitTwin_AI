@@ -24,8 +24,20 @@ for item in _bundle["messages"]:
     _names[(int(item["protocol"]), item["name"])] = (int(item["messageType"]), schema)
 
 
+class EtpDatumWriter(avro.io.DatumWriter):
+    def write_union(self, writers_schema, datum, encoder):
+        types = [schema.type for schema in writers_schema.schemas]
+        if types == ['null', 'long', 'double', 'record'] and isinstance(datum, int) and not isinstance(datum, bool):
+            encoder.write_long(1)
+            return self.write_data(writers_schema.schemas[1], datum, encoder)
+        if types[:6] == ['null', 'boolean', 'int', 'long', 'float', 'double'] and isinstance(datum, int) and not isinstance(datum, bool):
+            encoder.write_long(3)
+            return self.write_data(writers_schema.schemas[3], datum, encoder)
+        return super().write_union(writers_schema, datum, encoder)
+
+
 def _write(schema, value, stream):
-    avro.io.DatumWriter(schema).write(value, avro.io.BinaryEncoder(stream))
+    EtpDatumWriter(schema).write(value, avro.io.BinaryEncoder(stream))
 
 
 def encode(protocol, name, body, message_id, correlation_id=0, flags=FIN):

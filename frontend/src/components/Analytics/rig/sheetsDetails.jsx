@@ -7,7 +7,7 @@ import { fmt, fmtDur, fmtTime, isNum } from './format';
 import './sheets.css';
 
 const RANGES = [['-6h', '6 h'], ['-24h', '24 h'], ['-3d', '3 days']];
-const OP = { DRILLING_ROTARY: 'Rotary drilling', DRILLING_SLIDE: 'Slide drilling', CONNECTION: 'Connection', CIRCULATING: 'Circulating', REAMING: 'Reaming', TRIP_IN: 'Trip in', TRIP_OUT: 'Trip out', STATIONARY: 'Stationary' };
+const OP = { DRILLING_ROTARY: 'Rotary drilling', DRILLING_SLIDE: 'Slide drilling', DRILLING_UNKNOWN: 'Drilling (mode unknown)', CONNECTION: 'Connection', CIRCULATING: 'Circulating', REAMING: 'Reaming', TRIP_IN: 'Trip in', TRIP_OUT: 'Trip out', STATIONARY: 'Stationary' };
 
 export function DetailsButton({ label = 'View details', onClick }) {
     return <button type="button" className="sd-btn" onClick={onClick}>{label}</button>;

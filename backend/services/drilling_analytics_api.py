@@ -14,6 +14,7 @@ import csv
 import hashlib
 import io
 import json
+import math
 import os
 import statistics
 import threading
@@ -51,7 +52,7 @@ from services import blank_page as bpg
 from services import data_status as dstat
 from services import methods as mth
 from services import assistant as asst
-from services.drilling_analytics import (DEFAULT_CONFIG, find_gaps, OPERATION_LABELS, SIGNALS, analyse, classify_operations,
+from services.drilling_analytics import (DEFAULT_CONFIG, find_gaps, OPERATION_LABELS, SIGNALS, analyse, classify_operations, current_operation,
                                          daily_depth, equipment_usage, merged_config, section_comparison, signal_stats, trend_deviations)
 from services.modbus_config import get_daq10_dashboard_mappings
 from services.telemetry_contract import FIELD_REGISTRY, convert_units_to_metric
@@ -67,6 +68,13 @@ RANGES = {"-15m": 900, "-1h": 3600, "-2h": 7200, "-6h": 21600, "-12h": 43200, "-
 MAX_CUSTOM_S = 31 * 86400
 DOC_DIR = Path(__file__).resolve().parent.parent / "data" / "programme_documents"
 SIM_LABEL = "DEMO MODE - SIMULATED DATA"
+# DAQ-10 FlowRate (FLOW_IN) is in L/min (confirmed by the rig, 7 Dec 2026). Rig Analytics calculations and labels use gpm,
+# so the historian value is converted on read. The PLC / collector configuration is not changed.
+FLOW_IN_SOURCE_UNIT = "L/min"
+LPM_TO_GPM = 1.0 / 3.785411784
+# history classified before every page window (>= the longest connection), so the same event is classified the same
+# way on every page and range; only the window itself is reported
+CLASSIFY_PAD_S = 2700.0
 
 try:
     store.ensure_table()
@@ -119,7 +127,7 @@ def _tkey(live: bool, rng: str, a: float, b: float, step: int):
 
 _warm: Dict[Tuple, List[Any]] = {}       # key -> [refresh, last user access]
 WARM_EVERY_S = 300.0                      # keep recently opened pages computed in the background (every 5 min; cached views still open at once)
-WARM_KEEP_S = 3600.0                      # ... for 1 h after the last time someone opened them (less background CPU)
+WARM_KEEP_S = 600.0                       # ... for 10 min after the last time someone opened them (no background work after people leave)
 
 
 def _get_mode(db: Session) -> Dict[str, Any]:
@@ -261,11 +269,33 @@ def _swr_hit(key, fresh_s: float, refresh):
         return None
     age = time.time() - hit[0]
     if age < fresh_s:
-        return hit[1]
+        return _served(key, hit)
     if age < SWR_MAX_AGE_S:
         _swr_refresh(key, refresh)
-        return hit[1]
+        return _served(key, hit)
     return None
+
+
+_refresh_errors: Dict[Tuple, Tuple[float, str]] = {}
+
+
+def _served(key, hit):
+    """Copy of a cached page stamped with the time it is served. Ages that were frozen at compute time
+    (current operation age) are re-based on the serving time, so a cached page never looks fresher than it is."""
+    computed, value = hit
+    if not isinstance(value, dict):
+        return value
+    now = time.time()
+    out = dict(value)
+    out["computed_at"] = value.get("server_time", computed)
+    out["served_at"] = now
+    cur = value.get("current")
+    if isinstance(cur, dict) and isinstance(cur.get("t"), (int, float)):
+        out["current"] = {**cur, "age_s": round(now - cur["t"], 0)}
+    err = _refresh_errors.get(key)
+    if err and err[0] > computed:
+        out["refresh_error"] = err[1]
+    return out
 
 
 def _swr_refresh(key, refresh):
@@ -280,8 +310,9 @@ def _swr_refresh(key, refresh):
         _swr_tl.force = True
         try:
             refresh(s)
-        except Exception:  # background refresh must never break anything
-            pass
+            _refresh_errors.pop(key, None)
+        except Exception as exc:  # background refresh must never break anything - but the failure is reported with the page
+            _refresh_errors[key] = (time.time(), (str(exc).splitlines() or ["error"])[0][:160])
         finally:
             _swr_tl.force = False
             s.close()
@@ -290,10 +321,14 @@ def _swr_refresh(key, refresh):
     threading.Thread(target=run, daemon=True, name="analytics-refresh").start()
 
 
-def _warm_loop():
+def _warm_loop(settle_s: float = 5.0):
     """Read-only background warmer: pre-computes the default page views after start-up, then re-computes any page
-    view opened in the last few hours before it goes stale, so pages open from cache. Never writes to the PLC."""
-    time.sleep(5)
+    view opened in the last few hours before it goes stale, so pages open from cache. Never writes to the PLC.
+
+    `settle_s` is how long to wait before the first pass. Started from the application's own start-up it waits
+    longer, so the collector, the database and the first live requests have the machine to themselves; the work
+    then happens while nobody is waiting for a page, instead of under the first person who opens one."""
+    time.sleep(settle_s)
     threading.Thread(target=_prebuild_blank_layouts, daemon=True, name="analytics-layouts").start()
     defaults = [("drilling_overview", "-2h"), ("drilling_overview", "-6h"), ("drilling_analytics", "-6h"), ("wellbore_intelligence", "-6h"),
                 ("drilling_performance", "-6h"), ("predictive", "-6h"), ("analytics_health", "-6h"), ("analytics_health", "-24h")]
@@ -316,6 +351,7 @@ def _warm_loop():
                     finally:
                         _swr_tl.warming = False
                         db.close()
+                    time.sleep(2)            # spread the first pass: a page someone opens always comes first
                 first = False
             now = time.time()
             with _cache_lock:
@@ -335,21 +371,33 @@ def _warm_loop():
 _warm_started = False
 
 
-def start_warmer():
+def start_warmer(settle_s: float = 5.0):
     global _warm_started
     if _warm_started:
         return
     _warm_started = True
-    threading.Thread(target=_warm_loop, daemon=True, name="analytics-warm").start()
+    threading.Thread(target=_warm_loop, args=(settle_s,), daemon=True, name="analytics-warm").start()
     threading.Thread(target=_ask_warm_loop, daemon=True, name="assistant-warm").start()
 
 
+CACHE_BUDGET_BYTES = 150 * 1024 * 1024   # server page cache: oldest pages are dropped beyond this (approximate JSON size)
+_cache_size: Dict[Tuple, int] = {}
+
+
 def _cache_put(key, value):
+    try:
+        size = len(json.dumps(value, default=str))
+    except Exception:
+        size = 1024 * 1024
     with _cache_lock:
-        if len(_cache) > 120:
-            for k in sorted(_cache, key=lambda k: _cache[k][0])[:30]:
-                _cache.pop(k, None)
         _cache[key] = (time.time(), value)
+        _cache_size[key] = size
+        total = sum(_cache_size.values())
+        for k in sorted(_cache, key=lambda k: _cache[k][0]):
+            if (total <= CACHE_BUDGET_BYTES and len(_cache) <= 120) or k == key:
+                break
+            total -= _cache_size.pop(k, 0)
+            _cache.pop(k, None)
 
 
 # ------------------------------------------------------------------ access
@@ -475,7 +523,8 @@ def restart_demo(body: Dict[str, Any] = Body(default={}), db: Session = Depends(
 
 # ------------------------------------------------------------------ configuration (per rig, revisioned)
 
-def _config_for(db: Session, mode: Dict[str, Any], rig_ref: str, at: float, with_records: bool = True) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+def _config_for(db: Session, mode: Dict[str, Any], rig_ref: str, at: float, with_records: bool = True,
+                well_ref: Optional[str] = None) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
     scope = store.scope_for(mode)
     rec = store.revision_at(db, "config", scope, at, rig_ref)
     saved = json.loads(rec.payload) if rec else {}
@@ -485,17 +534,18 @@ def _config_for(db: Session, mode: Dict[str, Any], rig_ref: str, at: float, with
     if mode["mode"] != "demo":
         uv = cfg.get("unit_verification") or {}
         cfg["_mse_units_ok"] = "wob" in uv and "rpm" in uv
+    cfg["classify_lookback_s"] = max(CLASSIFY_PAD_S, float(cfg.get("connection_max_s") or 0))
     if with_records:
-        cfg = _with_rig_equipment(db, mode, cfg, at)
+        cfg = _with_rig_equipment(db, mode, cfg, at, well_ref)
     return cfg, (store.to_dict(rec) if rec else None)
 
 
-def _with_rig_equipment(db: Session, mode: Dict[str, Any], cfg: Dict[str, Any], at: float) -> Dict[str, Any]:
+def _with_rig_equipment(db: Session, mode: Dict[str, Any], cfg: Dict[str, Any], at: float, well_ref: Optional[str] = None) -> Dict[str, Any]:
     """Rig equipment record (Records › Rig, pumps & surface lines) feeds the calculations:
     block weight (torque & drag / hook-load model) when Thresholds has none, and equipment ratings that are shown
     beside approved limits. A rating is never treated as an approved operating limit."""
     try:
-        well_ref = _default_well_ref(db, mode)
+        well_ref = well_ref or _default_well_ref(db, mode)     # the selected well (falls back to the default well)
         recs = _entries(db, mode, well_ref, 0, at, ["rig_equipment"]) if well_ref else []
     except Exception:
         return cfg
@@ -562,7 +612,8 @@ def rig_performance(view: str = "today", rig: str = "", well: str = "", db: Sess
     tz_name = profile.get("timezone") or ((programme or {}).get("identity") or {}).get("timezone") or None
     tz = rp.tz_of(tz_name)
     base = {"source": _source_block(mode), "rig": rig_ref, "well": well_ref, "view": view, "range": view, "server_time": now,
-            "timezone": tz_name or "server local time", "shifts": profile.get("shifts") or [], "programme_revision": prog_rev}
+            "timezone": tz_name or "server local time", "shifts": profile.get("shifts") or [], "programme_revision": prog_rev,
+            "well_period": dict(zip(("start", "end"), _well_period(db, mode, well_ref)))}
     if view == "shift":
         sh = rp.shift_window(now, tz, profile.get("shifts") or [])
         if not sh:
@@ -571,13 +622,13 @@ def rig_performance(view: str = "today", rig: str = "", well: str = "", db: Sess
     else:
         W, L = rp.today_window(now, tz), (now - 86400, now, "Last 24 hours")
     a, b = min(W[0], L[0]), now
-    cfg, cfg_rev = _config_for(db, mode, rig_ref, b)
+    cfg, cfg_rev = _config_for(db, mode, rig_ref, b, well_ref=well_ref)
     cfg["bit_sizes"] = _bit_sizes(db, mode, well_ref, b)
     key = ("perf", view, mode["mode"], mode.get("demo_epoch"), rig_ref, well_ref, json.dumps(cfg, sort_keys=True, default=str))
     cached = _swr_hit(key, 30, lambda s_: rig_performance(view, rig, well, s_, None))
     if cached is not None:
         return cached
-    rows, counts, sample_s, configured, _src, db_ok, db_error = _rows_for(db, mode, a, b)
+    rows, counts, sample_s, configured, _src, db_ok, db_error = _rows_for(db, mode, a, b, well_ref=well_ref, pad_s=cfg.get("classify_lookback_s") or 0.0)
     result = analyse(rows, a, b, cfg, counts=counts, configured=configured, sample_s=sample_s)
     ops = result.pop("_ops", [])
     rows = result.pop("_rows", rows)   # rows exactly as classified (window-filtered, sorted): keeps ops aligned
@@ -643,14 +694,14 @@ def predictive(range: str = "-6h", start: str = "", stop: str = "", rig: str = "
     rig_ref = rig or _default_rig_ref(db, mode)
     well_ref = well or _default_well_ref(db, mode)
     _check_well_scope(well_ref, mode)
-    cfg, cfg_rev = _config_for(db, mode, rig_ref, b)
+    cfg, cfg_rev = _config_for(db, mode, rig_ref, b, well_ref=well_ref)
     cfg["bit_sizes"] = _bit_sizes(db, mode, well_ref, b)
     key = ("pred", mode["mode"], mode.get("demo_epoch"), rig_ref, well_ref, *_tkey(live, range, a, b, 30), json.dumps(cfg, sort_keys=True, default=str))
     cached = _swr_hit(key, 30, lambda s_: predictive(range, start, stop, rig, well, s_, None))
     if cached is not None:
         return cached
     now = time.time()
-    rows, counts, sample_s, configured, _src, db_ok, db_error = _rows_for(db, mode, a, b)
+    rows, counts, sample_s, configured, _src, db_ok, db_error = _rows_for(db, mode, a, b, well_ref=well_ref, pad_s=cfg.get("classify_lookback_s") or 0.0)
     result = analyse(rows, a, b, cfg, counts=counts, configured=configured, sample_s=sample_s)
     ops = result.pop("_ops", [])
     rows = result.pop("_rows", rows)   # rows exactly as classified (window-filtered, sorted): keeps ops aligned
@@ -831,10 +882,10 @@ def _health(db: Session, mode: Dict[str, Any], a: float, b: float, rig_ref: str,
         except Exception as exc:
             inv, fs, flow = [], {}, {"records": 0, "future_records": 0, "times": []}
             db_info.update(ok=False, error=str(exc).splitlines()[0][:200])
-        rows, counts, sample_s, configured, _src, ok_, err_ = _rows_for(db, mode, a, b)
+        rows, counts, sample_s, configured, _src, ok_, err_ = _rows_for(db, mode, a, b, well_ref=well_ref, pad_s=cfg.get("classify_lookback_s") or 0.0)
     t1 = time.time()
     if mode["mode"] == "demo":
-        rows, counts, sample_s, configured, _src, ok_, err_ = _rows_for(db, mode, a, b)
+        rows, counts, sample_s, configured, _src, ok_, err_ = _rows_for(db, mode, a, b, well_ref=well_ref, pad_s=cfg.get("classify_lookback_s") or 0.0)
     result = analyse(rows, a, b, cfg, counts=counts, configured=configured, sample_s=sample_s)
     ops = result.pop("_ops", [])
     rows = result.pop("_rows", rows)   # rows exactly as classified (window-filtered, sorted): keeps ops aligned
@@ -884,7 +935,7 @@ def analytics_health(range: str = "-24h", start: str = "", stop: str = "", rig: 
     rig_ref = rig or _default_rig_ref(db, mode)
     well_ref = well or _default_well_ref(db, mode)
     _check_well_scope(well_ref, mode)
-    cfg, cfg_rev = _config_for(db, mode, rig_ref, b)
+    cfg, cfg_rev = _config_for(db, mode, rig_ref, b, well_ref=well_ref)
     cfg["bit_sizes"] = _bit_sizes(db, mode, well_ref, b)
     key = ("health", mode["mode"], mode.get("demo_epoch"), rig_ref, well_ref, *_tkey(live, range, a, b, 30), json.dumps(cfg, sort_keys=True, default=str))
     cached = _swr_hit(key, 30, lambda s_: analytics_health(range, start, stop, rig, well, s_, None))
@@ -940,7 +991,7 @@ def analytics_health_export(part: str = "sensors", range: str = "-24h", start: s
 
 def _wellbore_intel(db, mode, a, b, rig_ref, well_ref, cfg):
     now = time.time()
-    rows, counts, sample_s, configured, _src, db_ok, db_error = _rows_for(db, mode, a, b)
+    rows, counts, sample_s, configured, _src, db_ok, db_error = _rows_for(db, mode, a, b, well_ref=well_ref, pad_s=cfg.get("classify_lookback_s") or 0.0)
     result = analyse(rows, a, b, cfg, counts=counts, configured=configured, sample_s=sample_s)
     ops = result.pop("_ops", [])
     rows = result.pop("_rows", rows)
@@ -966,7 +1017,7 @@ def wellbore_intelligence(range: str = "-6h", start: str = "", stop: str = "", r
     rig_ref = rig or _default_rig_ref(db, mode)
     well_ref = well or _default_well_ref(db, mode)
     _check_well_scope(well_ref, mode)
-    cfg, cfg_rev = _config_for(db, mode, rig_ref, b)
+    cfg, cfg_rev = _config_for(db, mode, rig_ref, b, well_ref=well_ref)
     cfg["bit_sizes"] = _bit_sizes(db, mode, well_ref, b)
     key = ("wbi", mode["mode"], mode.get("demo_epoch"), rig_ref, well_ref, *_tkey(live, range, a, b, 30), json.dumps(cfg, sort_keys=True, default=str))
     cached = _swr_hit(key, 30, lambda s_: wellbore_intelligence(range, start, stop, rig, well, s_, None))
@@ -1043,7 +1094,7 @@ def _run_window(db, mode, cfg, a, b):
 
 def _drilling_perf(db, mode, a, b, rig_ref, well_ref, cfg):
     now = time.time()
-    rows, counts, sample_s, configured, _src, db_ok, db_error = _rows_for(db, mode, a, b)
+    rows, counts, sample_s, configured, _src, db_ok, db_error = _rows_for(db, mode, a, b, well_ref=well_ref, pad_s=cfg.get("classify_lookback_s") or 0.0)
     result = analyse(rows, a, b, cfg, counts=counts, configured=configured, sample_s=sample_s)
     ops = result.pop("_ops", [])
     rows = result.pop("_rows", rows)
@@ -1094,7 +1145,7 @@ def drilling_performance(range: str = "-6h", start: str = "", stop: str = "", ri
     rig_ref = rig or _default_rig_ref(db, mode)
     well_ref = well or _default_well_ref(db, mode)
     _check_well_scope(well_ref, mode)
-    cfg, cfg_rev = _config_for(db, mode, rig_ref, b)
+    cfg, cfg_rev = _config_for(db, mode, rig_ref, b, well_ref=well_ref)
     cfg["bit_sizes"] = _bit_sizes(db, mode, well_ref, b)
     key = ("dperf", mode["mode"], mode.get("demo_epoch"), rig_ref, well_ref, *_tkey(live, range, a, b, 30), json.dumps(cfg, sort_keys=True, default=str))
     cached = _swr_hit(key, 30, lambda s_: drilling_performance(range, start, stop, rig, well, s_, None))
@@ -1121,7 +1172,7 @@ def operation_sheets(range: str = "-24h", start: str = "", stop: str = "", rig: 
     rig_ref = rig or _default_rig_ref(db, mode)
     well_ref = well or _default_well_ref(db, mode)
     _check_well_scope(well_ref, mode)
-    cfg, cfg_rev = _config_for(db, mode, rig_ref, b)
+    cfg, cfg_rev = _config_for(db, mode, rig_ref, b, well_ref=well_ref)
     cfg["bit_sizes"] = _bit_sizes(db, mode, well_ref, b)
     key = ("sheets", mode["mode"], mode.get("demo_epoch"), rig_ref, well_ref, *_tkey(live, range, a, b, 60), json.dumps(cfg, sort_keys=True, default=str))
     cached = _swr_hit(key, 60, lambda s_: operation_sheets(range, start, stop, rig, well, s_, None))
@@ -1129,7 +1180,7 @@ def operation_sheets(range: str = "-24h", start: str = "", stop: str = "", rig: 
         return cached
     t0 = time.time()
     try:
-        rows, counts, sample_s, configured, _src, db_ok, db_error = _rows_for(db, mode, a, b, 5 if b - a <= 36 * 3600 else 15)
+        rows, counts, sample_s, configured, _src, db_ok, db_error = _rows_for(db, mode, a, b, 5 if b - a <= 36 * 3600 else 15, well_ref=well_ref, pad_s=cfg.get("classify_lookback_s") or 0.0)
         result = analyse(rows, a, b, cfg, counts=counts, configured=configured, sample_s=sample_s) if rows else None
         if not result:
             out = {"available": False, "reason": "No samples in the selected period." if db_ok else f"Historian database unavailable: {db_error}"}
@@ -1250,7 +1301,7 @@ def drilling_overview(range: str = "-2h", start: str = "", stop: str = "", rig: 
     rig_ref = rig or _default_rig_ref(db, mode)
     well_ref = well or _default_well_ref(db, mode)
     _check_well_scope(well_ref, mode)
-    cfg, cfg_rev = _config_for(db, mode, rig_ref, b)
+    cfg, cfg_rev = _config_for(db, mode, rig_ref, b, well_ref=well_ref)
     cfg["bit_sizes"] = _bit_sizes(db, mode, well_ref, b)
     key = ("ovw", mode["mode"], mode.get("demo_epoch"), rig_ref, well_ref, *_tkey(live, range, a, b, 15), json.dumps(cfg, sort_keys=True, default=str))
     cached = _swr_hit(key, 15, lambda s_: drilling_overview(range, start, stop, rig, well, s_, None))
@@ -1263,7 +1314,7 @@ def drilling_overview(range: str = "-2h", start: str = "", stop: str = "", rig: 
     tz_name = profile.get("timezone") or ((programme or {}).get("identity") or {}).get("timezone") or None
     out: Dict[str, Any]
     try:
-        rows, counts, sample_s, configured, _src, db_ok, db_error = _rows_for(db, mode, a, b)
+        rows, counts, sample_s, configured, _src, db_ok, db_error = _rows_for(db, mode, a, b, well_ref=well_ref, pad_s=cfg.get("classify_lookback_s") or 0.0)
         result = analyse(rows, a, b, cfg, counts=counts, configured=configured, sample_s=sample_s)
         ops = result.pop("_ops", [])
         rows = result.pop("_rows", rows)
@@ -1303,8 +1354,10 @@ _last_t_cache: Dict[Any, Tuple[float, Optional[float]]] = {}
 
 
 def _last_sample_t(db: Session, mode: Dict[str, Any], before: float, days: int = 30) -> Optional[float]:
-    """Time of the most recent historian sample within `days` before `before` (hourly buckets; None if none). Cached 60 s."""
-    ck = (mode.get("mode"), int(before // 60), days)
+    """Time of the most recent historian sample within `days` before `before` (None if none). Cached 60 s;
+    a `before` within 2 min of now shares one cache entry, so a disconnected PLC does not cause a new scan every minute."""
+    live = abs(time.time() - before) <= 120
+    ck = (mode.get("mode"), "now" if live else int(before // 60), days)
     hit = _last_t_cache.get(ck)
     if hit and time.time() - hit[0] < 60:
         return hit[1]
@@ -1316,6 +1369,19 @@ def _last_sample_t(db: Session, mode: Dict[str, Any], before: float, days: int =
 
 
 def _last_sample_t_uncached(db: Session, mode: Dict[str, Any], before: float, days: int) -> Optional[float]:
+    if mode["mode"] != "demo":
+        # newest record that carries any mapped analytics tag: walks the time index backwards (no per-field parsing)
+        try:
+            mappings, _u = get_daq10_dashboard_mappings(db)
+            keys = sorted({f for names in source_fields(mappings or {}).values() for f in names})
+            with engine.connect() as conn:
+                t = conn.execute(text("SELECT time FROM telemetry.modbus WHERE time < :before AND time >= :lo "
+                                      "AND fields ?| CAST(:keys AS text[]) ORDER BY time DESC LIMIT 1"),
+                                 {"before": datetime.fromtimestamp(before, timezone.utc),
+                                  "lo": datetime.fromtimestamp(before - days * 86400, timezone.utc), "keys": keys}).scalar()
+            return t.timestamp() if t is not None else None
+        except Exception:
+            return None
     try:
         rows = _rows_for(db, mode, before - days * 86400, before, 3600)[0]
     except Exception:
@@ -1663,6 +1729,8 @@ def read_rows(start: float, stop: float, fields_by_key: Dict[str, List[str]], ma
         convert_units_to_metric(raw)
         row = {"t": t}
         cnt_row = {"_n": counts_by_t[t]["_n"]}
+        if not bucket and counts_by_t[t]["_n"] > 1:
+            cnt_row["_dup"] = counts_by_t[t]["_n"] - 1      # several raw records with the same time stamp
         for key, names in CANDIDATES.items():
             names_all = fields_by_key[key]
             value = next((raw[n] for n in names if isinstance(raw.get(n), (int, float))), None)
@@ -1672,6 +1740,8 @@ def read_rows(start: float, stop: float, fields_by_key: Dict[str, List[str]], ma
             cnt_row[key] = max((counts_by_t[t].get(n, 0) for n in names_all), default=0)
         if row["spm"] is None and row["spm1"] is not None and row["spm2"] is not None:
             row["spm"] = row["spm1"] + row["spm2"]
+        if FLOW_IN_SOURCE_UNIT == "L/min" and row["flow_in"] is not None:
+            row["flow_in"] = row["flow_in"] * LPM_TO_GPM
         rows.append(row)
         counts.append(cnt_row)
     if bucket:
@@ -1682,13 +1752,74 @@ def read_rows(start: float, stop: float, fields_by_key: Dict[str, List[str]], ma
     return rows, counts, sample_s
 
 
+# Short-lived shared historian read: pages opened together (and the prefetch) read the same window once.
+_rows_cache: Dict[Tuple, Tuple[float, float, float, Any]] = {}
+_rows_cache_lock = threading.Lock()
+ROWS_CACHE_S = 10.0
+ROWS_GRID_S = 15.0
+
+
+def _read_rows_shared(a: float, b: float, fields_by_key, mappings, bucket):
+    bucket = bucket_for(b - a) if bucket is None else bucket
+    lo, hi = math.floor(a / ROWS_GRID_S) * ROWS_GRID_S, math.ceil(b / ROWS_GRID_S) * ROWS_GRID_S
+    key = (lo, hi, bucket, json.dumps(mappings, sort_keys=True))
+    now = time.time()
+    with _rows_cache_lock:
+        hit = _rows_cache.get(key)
+    if hit and now - hit[0] < ROWS_CACHE_S:
+        rows_all, counts_all, sample_s = hit[3]
+    else:
+        rows_all, counts_all, sample_s = read_rows(lo, min(hi, now), fields_by_key, mappings, bucket)
+        with _rows_cache_lock:
+            for k in [k for k, v in _rows_cache.items() if now - v[0] >= ROWS_CACHE_S]:
+                _rows_cache.pop(k, None)
+            if len(_rows_cache) < 8:
+                _rows_cache[key] = (now, lo, hi, (rows_all, counts_all, sample_s))
+    idx = [i for i, r in enumerate(rows_all) if a <= r["t"] <= b]
+    # copies: callers may add keys to their rows
+    return [dict(rows_all[i]) for i in idx], [dict(counts_all[i]) for i in idx], sample_s
+
+
 def configured_keys(fields_by_key: Dict[str, List[str]], mappings: Dict[str, str]) -> List[str]:
     known = set(mappings) | set(mappings.values())
     return [k for k, names in fields_by_key.items() if known & set(names)]
 
 
-def _rows_for(db: Session, mode: Dict[str, Any], a: float, b: float, bucket: Optional[int] = None):
-    """Single-source rows: returns (rows, counts, sample_s, configured, tag_sources, db_ok, db_error)."""
+def _well_period(db: Session, mode: Dict[str, Any], well_ref: Optional[str]) -> Tuple[Optional[float], Optional[float]]:
+    """Start / end time of a real well (Well Management dates); (None, None) when unknown or in demo mode."""
+    if not well_ref or mode["mode"] == "demo":
+        return None, None
+    w = next((x for x in _real_wells(db) if x["ref"] == well_ref), None)
+    if not w:
+        return None, None
+    end = w.get("end")
+    if end is not None and w.get("start") is not None and end <= w["start"]:
+        end = None
+    if end is not None:
+        end += 86400.0            # end_date is a date: include that whole day
+    return w.get("start"), end
+
+
+def _rows_for(db: Session, mode: Dict[str, Any], a: float, b: float, bucket: Optional[int] = None, well_ref: Optional[str] = None,
+              pad_s: float = 0.0):
+    """Single-source rows: returns (rows, counts, sample_s, configured, tag_sources, db_ok, db_error).
+    With well_ref (real mode), samples outside the well's start / end dates are dropped: historian data carries no well
+    tag, so data recorded before the well started or after it ended is never shown under that well.
+    pad_s: extra history before `a` for classification context; the resolution stays the one chosen for [a, b]."""
+    if pad_s and bucket is None and mode["mode"] != "demo":
+        bucket = bucket_for(b - a)
+    if well_ref and mode["mode"] != "demo":
+        ws, we = _well_period(db, mode, well_ref)
+        lo, hi = max(a - pad_s, ws) if ws is not None else a - pad_s, min(b, we) if we is not None else b
+        if hi <= max(a, ws or a):
+            return [], None, None, [], {}, True, None
+        return _rows_for(db, mode, lo, hi, bucket_for(b - a) if bucket is None else bucket)
+    if pad_s:
+        if mode["mode"] == "demo":
+            rows, step = demo.demo_rows(mode["demo_epoch"], a - pad_s, b, float(bucket if bucket is not None else max(5, bucket_for(b - a))))
+            cfg_keys = [k for k in SIGNALS if k not in ("activity", "gain_loss")]
+            return rows, None, step, cfg_keys, {k: ["SIMULATED"] for k in cfg_keys}, True, None
+        return _rows_for(db, mode, a - pad_s, b, bucket)
     if mode["mode"] == "demo":
         rows, step = demo.demo_rows(mode["demo_epoch"], a, b, float(bucket if bucket is not None else max(5, bucket_for(b - a))))
         cfg_keys = [k for k in SIGNALS if k not in ("activity", "gain_loss")]
@@ -1697,7 +1828,7 @@ def _rows_for(db: Session, mode: Dict[str, Any], a: float, b: float, bucket: Opt
         mappings, _units = get_daq10_dashboard_mappings(db)
         mappings = mappings or {}
         fields_by_key = source_fields(mappings)
-        rows, counts, sample_s = read_rows(a, b, fields_by_key, mappings, bucket)
+        rows, counts, sample_s = _read_rows_shared(a, b, fields_by_key, mappings, bucket)
         tag_sources = {k: [n for n in names if n in mappings or n in mappings.values()] for k, names in fields_by_key.items()}
         return rows, counts, sample_s, configured_keys(fields_by_key, mappings), tag_sources, True, None
     except Exception as exc:
@@ -1772,6 +1903,30 @@ def _tz_offset(tz: Optional[str], at: float) -> float:
 
 # ------------------------------------------------------------------ main analytics
 
+@router.get("/current")
+def current_operation_endpoint(range: str = "-15m", rig: str = "", well: str = "",
+                               db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    """Light read for the header and Drilling Overview: only the current operation (same classifier and window
+    rules as /analytics/drilling, without ROP, mud, events, series, wellbore or drillstring)."""
+    mode = _get_mode(db)
+    a, b, live = resolve_window(range, "", "")
+    rig_ref = rig or _default_rig_ref(db, mode)
+    well_ref = well or _default_well_ref(db, mode)
+    _check_well_scope(well_ref, mode)
+    cfg, _rev = _config_for(db, mode, rig_ref, b, well_ref=well_ref)
+    key = ("current", mode["mode"], mode.get("demo_epoch"), rig_ref, well_ref, range, json.dumps(cfg, sort_keys=True, default=str))
+    cached = _swr_hit(key, 10, lambda s_: current_operation_endpoint(range, rig, well, s_, None))
+    if cached is not None:
+        return cached
+    rows, _counts, sample_s, _cf, _ts, db_ok, db_error = _rows_for(db, mode, a, b, well_ref=well_ref, pad_s=cfg.get("classify_lookback_s") or 0.0)
+    cur = current_operation(rows, a, b, cfg, sample_s=sample_s) if rows else None
+    out = {"source": _source_block(mode), "rig": rig_ref, "well": well_ref, "range": range, "live": live, "start": a, "stop": b,
+           "server_time": time.time(), "db_ok": db_ok, "db_error": db_error, "current": cur,
+           "latest_t": cur["t"] if cur else None}
+    _cache_put(key, out)
+    return out
+
+
 @router.get("/drilling")
 def drilling_analytics(range: str = "-6h", start: str = "", stop: str = "", rig: str = "", well: str = "",
                        db: Session = Depends(get_db), _: User = Depends(get_current_user)):
@@ -1780,7 +1935,7 @@ def drilling_analytics(range: str = "-6h", start: str = "", stop: str = "", rig:
     rig_ref = rig or _default_rig_ref(db, mode)
     well_ref = well or _default_well_ref(db, mode)
     _check_well_scope(well_ref, mode)
-    cfg, cfg_rev = _config_for(db, mode, rig_ref, b)
+    cfg, cfg_rev = _config_for(db, mode, rig_ref, b, well_ref=well_ref)
     cfg["bit_sizes"] = _bit_sizes(db, mode, well_ref, b)
     cfg = _with_benchmarks(db, mode, well_ref, cfg, b)          # approved connection / trip benchmarks drive the targets
     key = (mode["mode"], mode.get("demo_epoch"), rig_ref, well_ref, *_tkey(live, range, a, b, 10), json.dumps(cfg, sort_keys=True, default=str))
@@ -1788,7 +1943,7 @@ def drilling_analytics(range: str = "-6h", start: str = "", stop: str = "", rig:
     if cached is not None:
         return cached
     started = time.time()
-    rows, counts, sample_s, configured, tag_sources, db_ok, db_error = _rows_for(db, mode, a, b)
+    rows, counts, sample_s, configured, tag_sources, db_ok, db_error = _rows_for(db, mode, a, b, well_ref=well_ref, pad_s=cfg.get("classify_lookback_s") or 0.0)
     result = analyse(rows, a, b, cfg, counts=counts, configured=configured, sample_s=sample_s)
     programme, prog_rev = _programme_at(db, mode, well_ref, b)
     ops = result.pop("_ops", [])
@@ -1796,10 +1951,20 @@ def drilling_analytics(range: str = "-6h", start: str = "", stop: str = "", rig:
     latest_md = result.get("latest", {}).get("depth") if rows else None
     from services.programme_schema import section_at
     records = _entries(db, mode, well_ref, a, b)
-    npt = [r for r in records if r["kind"] == "event" and (r["payload"].get("category") == "NPT")]
+    # NPT events overlapping the window (an event that started before the window still counts for its overlap);
+    # each carries overlap_s = seconds inside the window (Rig time & NPT page totals use it, as Rig Performance does)
+    npt = []
+    for r in (_entries(db, mode, well_ref, a - 7 * 86400, b, ["event"]) if well_ref else []):
+        p_ = r.get("payload") or {}
+        if p_.get("category") != "NPT" or r.get("event_time") is None:
+            continue
+        e0, dur = float(r["event_time"]), float(p_.get("duration_s") or 0)
+        ov = max(0.0, min(e0 + dur, b) - max(e0, a))
+        if ov > 0 or a <= e0 <= b:
+            npt.append({**r, "overlap_s": round(ov, 0)})
     result.update({
         "source": _source_block(mode), "db_ok": db_ok, "db_error": db_error,
-        "rig": rig_ref, "well": well_ref, "live": live, "range": None if start and stop else range, "server_time": time.time(),
+        "rig": rig_ref, "well": well_ref, "live": live, "range": None if start and stop else range, "server_time": time.time(), "well_period": dict(zip(("start", "end"), _well_period(db, mode, well_ref))),
         "signals": {k: {"label": v[0], "unit": v[1], "kind": v[2]} for k, v in SIGNALS.items()},
         "operation_labels": OPERATION_LABELS, "tag_sources": tag_sources,
         "config_revision": cfg_rev, "programme_revision": prog_rev,
@@ -1861,10 +2026,28 @@ def depth_days(well: str = "", tz: str = "", db: Session = Depends(get_db), _: U
         start = (w or {}).get("start") or now - 60 * 86400
         start = max(start, now - 120 * 86400)
     tzname = tz or ((programme or {}).get("identity") or {}).get("timezone") or "UTC"
-    rows, _c, _s, _cfg, _ts, db_ok, db_error = _rows_for(db, mode, start, now, bucket=600)
-    return {"source": _source_block(mode), "well": well_ref, "timezone": tzname, "db_ok": db_ok, "db_error": db_error,
+    ck = ("depth_days", mode["mode"], mode.get("demo_epoch"), well_ref, tzname, round(start), int(now // 600))
+    with _cache_lock:
+        hit = _cache.get(ck)
+    if hit:
+        return hit[1]
+    if mode["mode"] == "demo":
+        rows, _c, _s, _cfg, _ts, db_ok, db_error = _rows_for(db, mode, start, now, bucket=600)
+    else:
+        # only hole depth / bit depth are read (the other ~60 fields are not parsed): this window can be months long
+        try:
+            mappings, _u = get_daq10_dashboard_mappings(db)
+            fb = {k: (v if k in ("depth", "bit_depth") else []) for k, v in source_fields(mappings or {}).items()}
+            rows, _c, _s = read_rows(start, now, fb, mappings or {}, 600)
+            db_ok, db_error = True, None
+        except Exception as exc:
+            rows, db_ok, db_error = [], False, str(exc).splitlines()[0][:200]
+    out = {"source": _source_block(mode), "well": well_ref, "timezone": tzname, "db_ok": db_ok, "db_error": db_error,
             "actual": daily_depth(rows, _tz_offset(tzname, now)), "programme_revision": prog_rev,
             "milestones": (programme or {}).get("milestones"), "target_md": ((programme or {}).get("identity") or {}).get("target_md_m")}
+    if db_ok:
+        _cache_put(ck, out)
+    return out
 
 
 # ------------------------------------------------------------------ programme endpoints
@@ -2217,7 +2400,9 @@ def data_status(range: str = "-1h", start: str = "", stop: str = "", db: Session
     last = None if (demo_ or rows or not db_ok) else _last_sample_t(db, mode, b)
     out = dstat.classify(rows, rqc.used_tag_keys(), configured, tag_sources or {}, db_ok=db_ok, db_error=db_error, live=live, now=now, demo=demo_,
                          collector=dstat.collector_state(now) if not demo_ else {}, last_sample_t=last, labels={k: v[0] for k, v in SIGNALS.items()})
-    out.update({"start": a, "stop": b, "live": live, "server_time": now, "source": _source_block(mode)})
+    out.update({"start": a, "stop": b, "live": live, "server_time": now, "source": _source_block(mode),
+                # background page refreshes that failed (monitoring): pages computed from them show "Not updating"
+                "refresh_errors": [{"t": round(v[0]), "error": v[1]} for v in sorted(_refresh_errors.values(), key=lambda v: -v[0])[:5]]})
     _cache_put(key, out)
     return out
 
@@ -2232,7 +2417,7 @@ def trace(page: str = "overview", range: str = "-1h", start: str = "", stop: str
     a, b, live = resolve_window(range, start, stop)
     rig_ref = rig or _default_rig_ref(db, mode)
     well_ref = well or _default_well_ref(db, mode)
-    cfg, cfg_rev = _config_for(db, mode, rig_ref, b)
+    cfg, cfg_rev = _config_for(db, mode, rig_ref, b, well_ref=well_ref)
     cfg = _with_benchmarks(db, mode, well_ref, cfg, b)
     programme, prog_rev = _programme_at(db, mode, well_ref, b)
     prof = _rig_profile(db, mode, rig_ref) or {}
@@ -2336,7 +2521,7 @@ def evidence_report(range: str = "-24h", start: str = "", stop: str = "", baseli
     a, b, live = resolve_window(range, start, stop)
     rig_ref = rig or _default_rig_ref(db, mode)
     well_ref = well or _default_well_ref(db, mode)
-    cfg, cfg_rev = _config_for(db, mode, rig_ref, b)
+    cfg, cfg_rev = _config_for(db, mode, rig_ref, b, well_ref=well_ref)
     cfg = _with_benchmarks(db, mode, well_ref, cfg, b)
     an = drilling_analytics(range, start, stop, rig, well, db, user)
     st = data_status(range, start, stop, db, user)
@@ -2676,7 +2861,7 @@ def export_csv(range: str = "-6h", start: str = "", stop: str = "", rig: str = "
     well_ref = well or _default_well_ref(db, mode)
     _check_well_scope(well_ref, mode)
     cfg, _rev = _config_for(db, mode, rig_ref, b)
-    rows, _counts, sample_s, *_rest = _rows_for(db, mode, a, b)
+    rows, _counts, sample_s, *_rest = _rows_for(db, mode, a, b, well_ref=well_ref, pad_s=cfg.get("classify_lookback_s") or 0.0)
     if sample_s:
         cfg = dict(cfg, gap_s=max(cfg["gap_s"], 3 * sample_s), min_state_s=max(cfg["min_state_s"], 2 * sample_s))
     ops = classify_operations(rows, cfg)["ops"] if rows else []
@@ -2687,6 +2872,8 @@ def export_csv(range: str = "-6h", start: str = "", stop: str = "", rig: str = "
         w.writerow(line)
     w.writerow(["time_utc", "operation"] + [f"{SIGNALS[k][0]} ({SIGNALS[k][1]})" for k in keys])
     for row, op in zip(rows, ops):
+        if row["t"] < a:      # classification context before the period is not exported
+            continue
         w.writerow([datetime.fromtimestamp(row["t"], timezone.utc).isoformat(), OPERATION_LABELS.get(op, op)] + ["" if row.get(k) is None else round(row[k], 4) for k in keys])
     prefix = "SIMULATED_DEMO_" if mode["mode"] == "demo" else ""
     name = f"{prefix}rig_analytics_{datetime.fromtimestamp(a, timezone.utc):%Y%m%d_%H%M}_{datetime.fromtimestamp(b, timezone.utc):%Y%m%d_%H%M}.csv"
@@ -2728,3 +2915,197 @@ def report_csv(range: str = "-24h", start: str = "", stop: str = "", rig: str = 
     prefix = "SIMULATED_DEMO_" if mode["mode"] == "demo" else ""
     name = f"{prefix}rig_report_{datetime.fromtimestamp(data['start'], timezone.utc):%Y%m%d_%H%M}.csv"
     return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# ================================================================== operational alerts (Drilling Overview)
+# Central, read-only alert engine: every ALERT_CYCLE_S it reads the historian (never the PLC), classifies the operation,
+# evaluates the switched-on rules (services/alerts.py) and keeps one open event per rule in analytics_alert_events.
+from services import alerts as al                    # noqa: E402
+from services import alerts_store as alst            # noqa: E402
+
+try:
+    alst.ensure_table()
+except Exception as exc:  # pragma: no cover - reported by /analytics/alerts/active
+    print(f"analytics_alert_events table not ready: {exc}")
+
+ALERT_CYCLE_S = 5.0
+ALERT_CTX_REFRESH_S = 30.0
+ALERT_CTX_S = 6 * 3600.0
+ALERT_CTX_BUCKET = 10
+ALERT_LIVE_S = 900.0
+_ALERT: Dict[str, Any] = {"started": False, "last_cycle_t": None, "error": None, "ctx": None, "ctx_t": 0.0, "lc": {}, "results": {}, "ready": [],
+                          "facts": {}, "notices": [], "scope": None}
+_alert_store = alst.DbStore()
+
+
+def _alert_notices(cx: "al.Context", cfg: Dict[str, Any], facts: Dict[str, Any], now: float) -> List[Dict[str, Any]]:
+    """Data-quality notices (kept apart from operational alerts)."""
+    out = []
+    if cx.data_t is None or now - cx.data_t > cx.fresh_s:
+        out.append({"key": "no_data", "text": "No live data" + (f" since {datetime.fromtimestamp(cx.data_t).strftime('%H:%M:%S')}" if cx.data_t else ""),
+                    "detail": "Newest historian sample is older than the freshness limit. Open alerts are kept as unresolved."})
+    if cx.fresh("depth") and cx.fresh("bit_depth"):
+        off = cx.last("depth")[1] - cx.last("bit_depth")[1]
+        if off < -(cfg.get("bit_below_hole_tol_m") or 0.5):
+            out.append({"key": "depth", "text": f"Bit depth {-off:.1f} m deeper than hole depth", "detail": "Hole-depth or bit-depth signal suspect."})
+    if facts.get("hookload_zero") == "failing":
+        out.append({"key": "hookload_zero", "text": "Hook-load zero check failing", "detail": facts.get("hookload_zero_detail")})
+    if "trip_tank" in (cfg.get("active_tanks") or []):
+        out.append({"key": "tanks", "text": "Trip tank is in the active tanks", "detail": "Remove it in Configure: pit rule stays off until then."})
+    return out
+
+
+def _alert_cycle() -> None:
+    from database import SessionLocal
+    from services.sheets import _pipe_at
+    db = SessionLocal()
+    try:
+        mode = _get_mode(db)
+        scope = store.scope_for(mode)
+        now = time.time()
+        rig_ref = _default_rig_ref(db, mode)
+        well_ref = _default_well_ref(db, mode)
+        st = _ALERT
+        if st["ctx"] is None or now - st["ctx_t"] >= ALERT_CTX_REFRESH_S or st.get("ctx_scope") != scope:
+            cfg, cfg_rev = _config_for(db, mode, rig_ref, now, well_ref=well_ref)
+            # No alert switched on: no historian reads at all (the engine only keeps the readiness table current), so the
+            # engine costs nothing while alerts are not in use. Switching one on takes effect within 30 s.
+            any_on = any(isinstance(v, dict) and v.get("enabled") is True for v in (cfg.get("alert_rules") or {}).values())
+            ctx_rows = _rows_for(db, mode, now - ALERT_CTX_S, now, ALERT_CTX_BUCKET, well_ref=well_ref)[0] if any_on else []
+            c2 = dict(cfg, gap_s=max(cfg["gap_s"], 3 * ALERT_CTX_BUCKET), min_state_s=max(cfg["min_state_s"], 2 * ALERT_CTX_BUCKET))
+            cls = classify_operations(ctx_rows, c2) if ctx_rows else {"ops": [], "trips": []}
+            records = _entries(db, mode, well_ref, 0, now, ["equipment", "event"]) if well_ref else []
+            if mode["mode"] == "demo":
+                mapped = set(SIGNALS)
+            else:
+                mappings, _u = get_daq10_dashboard_mappings(db)
+                mapped = set(configured_keys(source_fields(mappings or {}), mappings or {}))
+            z, zd = al.hookload_zero(ctx_rows, cfg) if ctx_rows else (None, "not checked (no alert switched on)")
+            srec = wb.active_bit_record(records, now)
+            st.update(any_on=any_on, ctx=ctx_rows, ctx_ops=cls["ops"], trips=cls["trips"], records=records, cfg=cfg, cfg_rev=cfg_rev, ctx_t=now, ctx_scope=scope,
+                      facts={"mapped": mapped, "string_record": bool(srec and _pipe_at(srec, 5000.0)), "hookload_zero": z, "hookload_zero_detail": zd})
+        cfg = st["cfg"]
+        live = _rows_for(db, mode, now - ALERT_LIVE_S, now, None if mode["mode"] == "demo" else 0, well_ref=well_ref)[0] if st.get("any_on") else []
+        cx = al.Context(live, st["ctx"], st["ctx_ops"], st["trips"], st["records"], cfg, now, st["facts"])
+        ready = al.readiness(cfg, st["facts"])
+        results = al.evaluate(cx, ready)
+        lc = st["lc"].get(scope)
+        if lc is None:
+            lc = st["lc"][scope] = al.Lifecycle(_alert_store, scope)
+        lc.step(results, now, cfg, cx.op)
+        st.update(results=results, ready=ready, op=cx.op, data_t=cx.data_t, scope=scope, notices=_alert_notices(cx, cfg, st["facts"], now),
+                  last_cycle_t=time.time(), error=None, simulated=mode["mode"] == "demo")
+    finally:
+        db.close()
+
+
+def _alert_loop() -> None:
+    time.sleep(8)
+    while True:
+        t0 = time.time()
+        try:
+            _alert_cycle()
+        except Exception as exc:   # never stop: the page shows "ALERTS NOT UPDATING" from the stale cycle time
+            _ALERT["error"] = (str(exc).splitlines() or ["error"])[0][:200]
+        # never more than about a third of the time busy, so live data, EDR and pages always get the CPU first
+        took = time.time() - t0
+        time.sleep(max(0.5, ALERT_CYCLE_S - took, 2.0 * took))
+
+
+def start_alert_engine() -> None:
+    if _ALERT["started"]:
+        return
+    _ALERT["started"] = True
+    threading.Thread(target=_alert_loop, daemon=True, name="alert-engine").start()
+
+
+@router.on_event("startup")
+def _start_alert_engine_on_startup():
+    start_alert_engine()
+    # Compute the usual page views in the background now, rather than under the first person who opens one.
+    # 45 s lets the collector, the database and the first live requests settle first.
+    start_warmer(settle_s=45.0)
+
+
+@router.get("/alerts/active")
+def alerts_active(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    start_alert_engine()
+    mode = _get_mode(db)
+    scope = store.scope_for(mode)
+    st = _ALERT
+    now = time.time()
+    try:
+        events = sorted(_alert_store.open_events(scope).values(), key=al.sort_key)
+        db_error = None
+    except Exception as exc:
+        events, db_error = [], (str(exc).splitlines() or ["error"])[0][:200]
+    same = st.get("scope") == scope
+    return {"server_time": now, "scope": scope, "simulated": scope == "demo", "source": _source_block(mode),
+            "engine": {"last_cycle_t": st["last_cycle_t"], "error": st["error"] or db_error, "cycle_s": ALERT_CYCLE_S, "data_t": st.get("data_t") if same else None},
+            "operation": st.get("op") if same else None, "alerts": events, "notices": st["notices"] if same else [],
+            "status": al.monitoring_status(st["ready"], st["results"]) if same else None}
+
+
+@router.post("/alerts/{event_id}/ack")
+def alerts_ack(event_id: int, body: Dict[str, Any] = Body(default={}), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    ev = _alert_store.get(event_id)
+    if not ev:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    if ev["scope"] != store.scope_for(_get_mode(db)):
+        raise HTTPException(status_code=409, detail="This alert belongs to the other data mode.")
+    return _alert_store.acknowledge(event_id, _uname(user), str(body.get("comment") or "")[:300] or None, time.time())
+
+
+@router.get("/alerts/history")
+def alerts_history(days: float = 7, rule: str = "", db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    scope = store.scope_for(_get_mode(db))
+    days = max(0.1, min(float(days), 366))
+    return {"scope": scope, "simulated": scope == "demo", "items": _alert_store.history(scope, time.time() - days * 86400, 1000, rule or None),
+            "rules": [{"id": r["id"], "title": r["title"]} for r in al.RULES]}
+
+
+@router.get("/alerts/history.csv")
+def alerts_history_csv(days: float = 30, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    scope = store.scope_for(_get_mode(db))
+    items = _alert_store.history(scope, time.time() - max(0.1, min(float(days), 366)) * 86400, 5000)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    iso = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat() if t else ""  # noqa: E731
+    w.writerow(["# DrillBit Twin operational alert history", "scope", scope, "SIMULATED" if scope == "demo" else "real data"])
+    w.writerow(["id", "rule", "title", "severity", "state", "operation", "value", "unit", "limit_or_evidence", "data_time_utc", "raised_utc", "acknowledged_utc",
+                "acknowledged_by", "ack_comment", "cleared_utc", "clear_reason", "unresolved_since_utc", "escalated", "evidence_json"])
+    for e in items:
+        w.writerow([e["id"], e["rule_id"], e["title"], e["severity"], e["state"], e["operation"], e["value"], e["unit"], e["ref"], iso(e["data_t"]),
+                    iso(e["raised_t"]), iso(e["ack_t"]), e["ack_by"], e["ack_comment"], iso(e["cleared_t"]), e["clear_reason"], iso(e["unresolved_since"]),
+                    e["escalated"], json.dumps(e["evidence"], default=str)])
+    name = f"{'SIMULATED_DEMO_' if scope == 'demo' else ''}alert_history_{datetime.now(timezone.utc):%Y%m%d_%H%M}.csv"
+    return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/alerts/config")
+def alerts_config(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    """The configuration path: per operational alert, the settings it needs, the value stored now and where it comes from,
+    what is missing and whether it is ready to switch on. Read from this PC's own configuration."""
+    start_alert_engine()
+    mode = _get_mode(db)
+    rig_ref = _default_rig_ref(db, mode)
+    well_ref = _default_well_ref(db, mode)
+    now = time.time()
+    cfg, rev = _config_for(db, mode, rig_ref, now, well_ref=well_ref)
+    facts = dict(_ALERT.get("facts") or {}) if _ALERT.get("scope") == store.scope_for(mode) else {}
+    if "string_record" not in facts:
+        from services.sheets import _pipe_at
+        recs = _entries(db, mode, well_ref, 0, now, ["equipment"]) if well_ref else []
+        srec = wb.active_bit_record(recs, now)
+        facts["string_record"] = bool(srec and _pipe_at(srec, 5000.0))
+    src_rev = f"configuration revision {rev['revision']} ({rev.get('created_by') or '?'}, {str(rev.get('created_at') or '')[:10]})" if rev else None
+    other_src = cfg.get("_cfg_sources") or {}
+    ready = al.readiness(cfg, facts)
+    for rd in ready:
+        for s_ in rd["settings"]:
+            s_["source"] = (other_src.get(s_["key"]) or src_rev) if s_["set"] else None
+    return {"source": _source_block(mode), "rig": rig_ref, "well": well_ref, "config_revision": rev, "rules": ready,
+            "prerequisites": {"string_record": facts.get("string_record"), "hookload_zero": facts.get("hookload_zero"),
+                              "hookload_zero_detail": facts.get("hookload_zero_detail"), "mapped": sorted(facts["mapped"]) if facts.get("mapped") else None},
+            "unavailable": al.UNAVAILABLE, "method": {k: cfg.get(k) for k in ("alert_fresh_s", "alert_pump_steady_pct", "alert_pump_steady_s", "alert_spp_baseline_min",
+                                                                             "alert_settle_s", "alert_baseline_stands", "alert_accel_skip_s", "alert_cooldown_s")}}

@@ -1,4 +1,5 @@
 import React from 'react';
+import { AlertTriangle } from 'lucide-react';
 import RigShell, { Badge, Card, Empty, Kpi } from './RigShell';
 import { useRigAnalytics } from './rigApi';
 import { OperationTimeline } from './charts';
@@ -35,6 +36,7 @@ export default function RigDataQuality({ part = 'all' }) {
             </div>
             </>}
 
+            {(q?.checks || []).map(c => <div key={c.key} className="ra-sensorwarn"><div><AlertTriangle size={14} /><b>Signal check:</b><span>{c.label} in {c.samples} samples ({c.rule}).</span></div></div>)}
             {show('cov') && <>
             <Card title="Coverage timeline" info="Coloured = classified operation; dashed = no samples received.">
                 <OperationTimeline data={data} zoom={null} />

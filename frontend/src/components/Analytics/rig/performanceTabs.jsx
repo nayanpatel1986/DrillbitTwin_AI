@@ -174,7 +174,8 @@ function TodayShift({ data, u, tab }) {
     return <div className="ds-grid">
         <div className="ds-kpis" style={KROW}>
             <Kpi icon={Ruler} color={C.cyan} label={`${P}Meters Drilled`} value={isNum(k.meters) ? `${fmt(k.meters, 0)} m` : '--'} info={`Meters drilled: ${def.meters}`} />
-            <Kpi icon={Cog} color={C.blue} label={`${P}Rig Efficiency`} value={pct(k.rig_efficiency_pct)} tone={effTone(k.rig_efficiency_pct)} info={`Rig efficiency = ${def.rig_efficiency}`} />
+            <Kpi icon={Cog} color={C.blue} label={`${P}Rig Efficiency`} value={k.efficiency_note ? 'Insufficient data' : pct(k.rig_efficiency_pct)} tone={k.efficiency_note ? 'muted' : effTone(k.rig_efficiency_pct)}
+                sub={isNum(k.classified_pct) ? `${fmt(k.classified_pct, 0)} % of period classified` : null} info={`${k.efficiency_note ? `${k.efficiency_note}. ` : ''}Rig efficiency = ${def.rig_efficiency}`} />
             <Kpi icon={Link} color={C.blue} label={`${P}Connection Efficiency`} value={pct(k.connection_efficiency_pct)} tone={effTone(k.connection_efficiency_pct)}
                 sub={isNum(k.connection_efficiency_pct) ? null : 'Needs connection target'} info={`Connection efficiency = ${def.connection_efficiency}`} />
             <Kpi icon={ArrowUpDown} color={C.blue} label={`${P}Trip Efficiency`} value={pct(k.trip_efficiency_pct)} tone={effTone(k.trip_efficiency_pct)}

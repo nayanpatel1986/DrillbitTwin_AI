@@ -21,7 +21,8 @@ MIN_SYNC_INTERVAL_MS = 1000
 SCHEMA_VERSION = "1.0"
 REQUEST_TIMEOUT_SEC = max(5, int(os.getenv("SYNC_REQUEST_TIMEOUT_SEC", "15")))
 
-DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+DATA_DIR = (Path(os.environ['DRILLBIT_TEST_DATA_DIR']) if os.getenv('DRILLBIT_ISOLATED_TEST') == '1'
+            else Path(__file__).resolve().parents[1] / "data")
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 BUFFER_DIR = DATA_DIR / "sync_buffer"
 STATE_FILE = DATA_DIR / "sync_state.json"

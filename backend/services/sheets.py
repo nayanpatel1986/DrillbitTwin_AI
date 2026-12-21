@@ -24,7 +24,7 @@ from services import wellbore as wbm
 from services.programme_schema import section_at, range_in
 from services.drilling_perf import UNIT_TABLES
 
-DRILLING = ("DRILLING_ROTARY", "DRILLING_SLIDE")
+DRILLING = ("DRILLING_ROTARY", "DRILLING_SLIDE", "DRILLING_UNKNOWN")
 IN2_M2 = 0.0254 ** 2
 
 

@@ -18,8 +18,8 @@ from typing import Any, Dict
 
 from services.drilling_analytics import DRILLING, OPERATION_LABELS
 
-TQ = {"kNm": 1.0, "Nm": 0.001, "ft-lbf": 0.0013558179}
-STATE_OF = {"DRILLING_ROTARY": "drilling", "DRILLING_SLIDE": "drilling", "CONNECTION": "connection", "CIRCULATING": "circulating",
+TQ = {"kNm": 1.0, "daNm": 0.01, "Nm": 0.001, "ft-lbf": 0.0013558179}
+STATE_OF = {"DRILLING_ROTARY": "drilling", "DRILLING_SLIDE": "drilling", "DRILLING_UNKNOWN": "drilling", "CONNECTION": "connection", "CIRCULATING": "circulating",
             "REAMING": "reaming", "TRIP_IN": "trip", "TRIP_OUT": "trip", "STATIONARY": "static"}
 PARAMS = [("depth", "Hole Depth", "m"), ("bit_depth", "Bit Depth", "m"), ("rop", "ROP", "m/hr"), ("wob", "WOB", "t"), ("hookload", "Hook Load", "t"),
           ("rpm", "RPM", "rpm"), ("torque", "Torque", "kNm"), ("spp", "SPP", "psi"), ("flow_in", "Flow In", "gpm"), ("spm", "SPM", "spm")]

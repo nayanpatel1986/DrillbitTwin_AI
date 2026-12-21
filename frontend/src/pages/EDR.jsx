@@ -1,3 +1,5 @@
+import { serverNow } from '../clock';
+import './EDR.css';
 /*
 
  * EDR_ONE_FILE_COPY.jsx
@@ -96,7 +98,7 @@ import {
 
 import axios from 'axios';
 
-import { getModbusDevices, getPreference, setPreference } from '../api';
+import { getModbusDevices, getPreference, getRigData, setPreference } from '../api';
 
 
 
@@ -3391,6 +3393,30 @@ const BIT_DEPTH_METRIC = 'drilling.bit_depth';
 const RAW_DAQ_CHANNEL_META = {
     TONG_TRQ: { label: 'Tong Torque', unit: 'ft-lbf', precision: 0 },
     'Pipe Torque': { label: 'Tong Torque', unit: 'ft-lbf', precision: 0 },
+    // Units below are copied from the register definitions in
+    // backend/services/modbus_config.py - none of them are guessed.
+    // Channels whose value is converted for display (ROP, GAIN_LSS, TANK_1/2/3,
+    // TRIP_TNK, TOTAL_VOL, TORQUE, FLOW_IN) are intentionally absent until the
+    // displayed unit is confirmed, so no reading is labelled wrongly.
+    STP_PRS: { unit: 'psi' },
+    TOT_SPM: { unit: 'spm' },
+    MP1_SPM: { unit: 'spm' },
+    MP2_SPM: { unit: 'spm' },
+    SPM: { unit: 'spm' },
+    WOH: { unit: 'ton' },
+    WOB: { unit: 'ton' },
+    RPM: { unit: 'rpm' },
+    BH: { unit: 'm' },
+    Depth: { unit: 'm' },
+    BitDepth: { unit: 'm' },
+    AccumulatorPressure: { unit: 'psi' },
+    AnnularPressure: { unit: 'psi' },
+    ManifoldPressure: { unit: 'psi' },
+    RAP: { unit: 'psi' },
+    H2S_BN: { unit: 'ppm' },
+    H2S_SS: { unit: 'ppm' },
+    LEL_BN: { unit: '%' },
+    LEL_SS: { unit: '%' },
 };
 
 const channelMeta = (id) => RAW_DAQ_CHANNEL_META[id] || METRIC_LOOKUP.get(id);
@@ -3497,6 +3523,8 @@ const EDR_HISTORY_VALUE_ALIASES = {
 };
 
 const fmtValue = (value, precision) => {
+    // no value (PLC disconnected, stale, not received) -> "—", never a made-up 0.0
+    if (value == null || value === '' || !Number.isFinite(Number(value))) return '—';
     return numericOrZero(value).toFixed(precision);
 
 };
@@ -4538,7 +4566,10 @@ function ReadoutsConfig({ value, onChange, channels, surface, border, text, subT
 
 
 
-function ReadoutTile({ id, value, surface, border, text, subText, accent, valueColor, valueSize = '1.85rem', minWidth = 132, showCategory = true }) {
+function ReadoutTile({ id, value, surface, border, text, subText, accent, valueColor, valueSize = '1.45rem', minWidth = 118, showCategory = true }) {
+
+    // The category line is blank for raw DAQ channels - don't reserve a row for nothing.
+    const category = showCategory ? channelCategory(id) : '';
 
     return (
 
@@ -4558,9 +4589,9 @@ function ReadoutTile({ id, value, surface, border, text, subText, accent, valueC
 
                 borderRadius: 1,
 
-                px: 1.5,
+                px: 1.1,
 
-                py: 1.15,
+                py: 0.55,
 
                 display: 'flex',
 
@@ -4580,7 +4611,7 @@ function ReadoutTile({ id, value, surface, border, text, subText, accent, valueC
 
             <Box sx={{ position: 'absolute', left: 0, top: 6, bottom: 6, width: 3, borderRadius: 2, bgcolor: accent, opacity: 0.85 }} />
 
-            <Typography sx={{ color: text, fontSize: '0.78rem', fontWeight: 900, textTransform: 'uppercase', letterSpacing: 0.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <Typography sx={{ color: text, fontSize: '0.7rem', fontWeight: 900, textTransform: 'uppercase', letterSpacing: 0.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
 
                 {channelLabel(id)}
 
@@ -4598,11 +4629,11 @@ function ReadoutTile({ id, value, surface, border, text, subText, accent, valueC
 
             </Box>
 
-            {showCategory && (
+            {category && (
 
                 <Typography sx={{ color: subText, fontSize: '0.62rem', opacity: 0.8, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
 
-                    {channelCategory(id)}
+                    {category}
 
                 </Typography>
 
@@ -4787,11 +4818,12 @@ function StripChart({
 
     const span = d1 - d0 || 1;
 
-    // Long history requests are intentionally down-sampled by the backend.
-    // Treating every gap above 10 seconds as an outage broke 6H-24H traces,
-    // because their valid samples are 30 seconds to 2 minutes apart.
+    // Long history requests are intentionally down-sampled by the backend (3 s up to 15 min, 10 s up to 1 h,
+    // 30 s up to 6 h, 2 min up to 24 h). The break threshold must stay above that spacing for every window:
+    // span / 288 gave 25 s for 2H while its samples are 30 s apart, so every point was cut off and nothing drew.
+    // span / 120 keeps at least 1.5x the spacing in every window; longer outages still show as gaps.
     const telemetryGapMs = indexMode === 'time'
-        ? Math.max(TELEMETRY_STALE_MS, Math.min(5 * 60 * 1000, span / 288))
+        ? Math.max(TELEMETRY_STALE_MS, Math.min(5 * 60 * 1000, span / 120))
         : TELEMETRY_STALE_MS;
 
     const yFor = (idx) => ((idx - d0) / span) * h;
@@ -5208,7 +5240,7 @@ function StripChart({
 
 function StripVariables({ strip, latest, compact, surface, border, subText }) {
 
-    const BOTTOM_H = compact ? 64 : 96;
+    const BOTTOM_H = compact ? 56 : 76;
 
     const enabledPens = strip.pens.filter(p => p.enabled);
 
@@ -5825,6 +5857,10 @@ function padSamplesToDomain(samples, indexMode, indexDomain) {
     return samples;
 
 }
+
+// true only when the page is served by the rig PC itself (loopback), i.e. no network between browser and server
+const IS_LOCAL_PC = typeof window !== 'undefined'
+    && ['127.0.0.1', 'localhost', '::1', ''].includes(window.location.hostname);
 
 function isZeroedDisconnectedPoint(values, depth) {
     // Measured zero is valid. Disconnects are represented by null values / timestamp gaps.
@@ -7034,7 +7070,9 @@ export function EdrView({
     // jump back to an older aggregated value while that query is loading.
     const [liveValues, setLiveValues] = useState({});
     const [daqChannels, setDaqChannels] = useState([]);
-    const [nowMs, setNowMs] = useState(() => Date.now());
+    // serverNow(), not Date.now(): if this PC's clock differs from the rig server's,
+    // Date.now() makes fresh data look older than 10 s and the page reads STALE forever.
+    const [nowMs, setNowMs] = useState(() => serverNow());
     const [telemetryMeta, setTelemetryMeta] = useState({
         sourceTime: null,
         serverTime: null,
@@ -7115,7 +7153,7 @@ export function EdrView({
 
     useEffect(() => {
         const timer = setInterval(() => {
-            setNowMs(Date.now());
+            setNowMs(serverNow());
         }, 1000);
 
         return () => clearInterval(timer);
@@ -7572,7 +7610,7 @@ export function EdrView({
 
         }
 
-        const cutoff = Date.now() - (TIME_WINDOWS[TIME_WINDOWS.length - 1].ms * 1.5);
+        const cutoff = serverNow() - (TIME_WINDOWS[TIME_WINDOWS.length - 1].ms * 1.5);
 
         return sortedPoints.filter(p => p.timestamp >= cutoff);
 
@@ -7614,6 +7652,9 @@ export function EdrView({
                 params.set('stop', new Date(customRange.stop).toISOString());
 
                 params.set('metrics', historyChannels.join(','));
+                // the server averages down to at most this many samples: a strip cannot draw more rows than it has
+                // pixels, so a long custom range arrives display-ready instead of being thinned in the browser
+                params.set('points', '1500');
 
                 res = await axios.get(`/api/rig/history-range?${params.toString()}`);
 
@@ -7666,12 +7707,17 @@ export function EdrView({
     useEffect(() => {
         if (customRange || !historyChannels.length) return undefined;
 
+        // Network clients do not pre-load the neighbouring time windows: that tripled the history traffic on every
+        // visit. On the rig PC itself the data is local, so the instant range switch is kept there.
+        if (!IS_LOCAL_PC) return undefined;
         const runId = ++historyPrefetchRunRef.current;
         let cancelled = false;
         const cacheChannels = historyChannels.join(',');
 
         const warmHistory = async () => {
-            for (const option of TIME_WINDOWS) {
+            // Only the windows next to the selected one (one click away). Others load when chosen.
+            const near = TIME_WINDOWS.filter((_, i) => Math.abs(i - timeWinIdx) === 1);
+            for (const option of near) {
                 if (cancelled || runId !== historyPrefetchRunRef.current) return;
 
                 const cacheKey = `${option.range}:${cacheChannels}`;
@@ -7706,7 +7752,7 @@ export function EdrView({
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [customRange, historyChannels, normalizeHistoryRow]);
+    }, [customRange, historyChannels, normalizeHistoryRow, timeWinIdx]);
 
 
     // ---- Live point ingestion (shared socket) ----
@@ -7800,9 +7846,9 @@ export function EdrView({
 
         fetchHistory();
 
-        axios.get('/api/rig/latest')
+        getRigData()
 
-            .then(({ data: latest }) => {
+            .then((latest) => {
 
                 if (latest && Object.keys(latest).length) ingest(latest);
 
@@ -8003,7 +8049,7 @@ export function EdrView({
             const reqId = ++latestPollSeqRef.current;
 
             try {
-                const { data: latest } = await axios.get('/api/rig/latest');
+                const latest = await getRigData();   // shared with the header poller (one live request per tab)
                 if (disposed || reqId !== latestPollSeqRef.current) return;
                 if (latest && Object.keys(latest).length) ingest(latest, { transport: 'poll' });
             } catch {
@@ -8041,11 +8087,31 @@ export function EdrView({
     }, [sorted]);
 
 
-    const isStaleData = useMemo(() => (
+    // Two independent signals say whether data is live:
 
-        !customRange && (!Number.isFinite(freshestSampleTs) || ((nowMs - freshestSampleTs) > TELEMETRY_STALE_MS))
+    //  - the server's own _stale flag, judged on the rig clock against its own samples;
 
-    ), [customRange, freshestSampleTs, nowMs]);
+    //  - the age of the newest sample this browser holds.
+
+    // A network client's history lags behind the rig PC's, so the second signal alone
+
+    // reported STALE and blanked every readout while data was arriving normally.
+
+    // Only call it stale when NEITHER signal says fresh.
+
+    const isStaleData = useMemo(() => {
+
+        if (customRange) return false;
+
+        const serverSaysFresh = telemetryMeta.sourceTime != null && telemetryMeta.stale === false;
+
+        const sampleIsFresh = Number.isFinite(freshestSampleTs)
+
+            && (nowMs - freshestSampleTs) <= TELEMETRY_STALE_MS;
+
+        return !serverSaysFresh && !sampleIsFresh;
+
+    }, [customRange, freshestSampleTs, nowMs, telemetryMeta]);
 
     const displaySorted = useMemo(() => sorted, [sorted]);
 
@@ -8106,9 +8172,10 @@ export function EdrView({
 
     const liveLatestValues = useMemo(() => {
         if (isStaleData) {
-            const zeroValues = {};
-            historyChannels.forEach(id => { zeroValues[id] = 0; });
-            return zeroValues;
+            // No reading is NOT a reading of zero. fmtValue renders null as a dash.
+            const blanks = {};
+            historyChannels.forEach(id => { blanks[id] = null; });
+            return blanks;
         }
 
         // Prefer the latest PLC response. The chart data may represent a
@@ -9350,35 +9417,16 @@ const TOP_READOUTS = [
 
 export default function EdrStandalonePage() {
 
+    // Marks the page so the floating buttons can be moved clear of the legends.
+    React.useEffect(() => {
+        document.body.classList.add('edr-active');
+        return () => document.body.classList.remove('edr-active');
+    }, []);
+
     return (
 
-        <Box sx={{ height: 'calc(100vh - 100px)', display: 'flex', flexDirection: 'column', minHeight: 0, bgcolor: '#141d31', color: '#ffffff', px: 0.5, py: 0.25 }}>
+        <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', bgcolor: '#141d31', color: '#ffffff', px: 0.5, py: 0.25, pb: '6px' }}>
 
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 1.5, flexWrap: 'wrap' }}>
-
-                <Activity size={22} />
-
-                <Typography variant="h5" sx={{ fontWeight: 'bold' }}>
-
-                    Electronic Drilling Recorder (EDR)
-
-                </Typography>
-
-                <Chip
-
-                    size="small"
-
-                    label="Strip-chart log"
-
-                    sx={{ fontWeight: 800 }}
-
-                    color="primary"
-
-                    variant="outlined"
-
-                />
-
-            </Box>
 
             <Box sx={{ flex: '1 1 auto', minHeight: 0 }}>
 

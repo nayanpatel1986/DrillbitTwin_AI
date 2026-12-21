@@ -121,6 +121,27 @@ def stop_child(name):
         process.wait(timeout=10)
 
 
+RESTART_BACKEND_REQUEST = DATA / 'restart_backend.request'
+
+
+def restart_backend():
+    """Reload only the backend (API + analytics) after an update. The collector (Telegraf), the database and the web
+    server keep running, so PLC values keep being recorded; pages show 'API not reachable' for a few seconds."""
+    log('Backend restart requested (update installed). Collector, database and web server keep running.')
+    stop_child('backend')
+    backend = ROOT / 'backend'
+    for attempt in (1, 2):
+        spawn('backend', [sys.executable, ROOT / 'backend_bootstrap.py'], backend)
+        try:
+            wait_http(f"http://127.0.0.1:{PORTS['backend']}/health")
+            log('Backend restarted with the updated files.')
+            return
+        except Exception as exc:
+            log(f'Backend did not answer after the restart (attempt {attempt}): {exc}')
+            stop_child('backend')
+    raise RuntimeError('Backend did not start after the update. Check logs/backend.log')
+
+
 def _import_local_ai():
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
@@ -131,6 +152,11 @@ def _import_local_ai():
 def check_children():
     for name, process in list(CHILDREN.items()):
         if process.poll() is not None:
+            if name == 'cameras':
+                # Optional: snapshot cameras and the rest of the application keep running.
+                CHILDREN.pop('cameras', None)
+                log('Camera converter stopped (see logs/cameras.log). Live RTSP video unavailable; snapshot cameras still work.')
+                continue
             if name == 'ai':
                 # The local AI is optional: analytics keep running and the assistant falls back to limited mode.
                 CHILDREN.pop('ai', None)
@@ -284,6 +310,22 @@ def start_services():
     # Health is proxied through the same server the browser will use.
     wait_http(URL + '/api/health')
     start_local_ai()
+    start_cameras()
+
+
+def start_cameras():
+    """Optional live-video converter for RTSP cameras (runtime/go2rtc/go2rtc.exe). Loopback only; never blocks startup."""
+    exe = ROOT / 'runtime/go2rtc/go2rtc.exe'
+    if not exe.exists():
+        return
+    try:
+        conf = DATA / 'go2rtc.yaml'
+        conf.write_text('api:\n  listen: "127.0.0.1:1984"\nrtsp:\n  listen: "127.0.0.1:8554"\n'
+                        'webrtc:\n  listen: "127.0.0.1:8555"\nlog:\n  level: warn\n', encoding='utf-8')
+        spawn('cameras', [exe, '-config', conf], exe.parent)
+        log('Camera converter (go2rtc) starting on 127.0.0.1:1984.')
+    except Exception as exc:
+        log(f'Camera converter not started: {exc}. Snapshot cameras still work.')
 
 
 def start_local_ai():
@@ -302,7 +344,7 @@ def start_local_ai():
 def shutdown_services():
     global READY
     READY = False
-    for name in ('ai', 'web', 'telegraf', 'backend', 'mqtt', 'legacy-influx', 'postgres'):
+    for name in ('cameras', 'ai', 'web', 'telegraf', 'backend', 'mqtt', 'legacy-influx', 'postgres'):
         try:
             if name == 'web' and name in CHILDREN and CHILDREN[name].poll() is None:
                 command([ROOT / 'runtime/nginx/nginx.exe', '-s', 'quit'], cwd=ROOT / 'runtime/nginx', timeout=10)
@@ -318,6 +360,51 @@ def shutdown_services():
     except Exception:
         pass
     log('Application stopped. Databases are retained in data/.')
+
+
+def _port_busy(port):
+    with socket.socket() as probe:
+        try:
+            probe.bind(('127.0.0.1', port))
+            return False
+        except OSError:
+            return True
+
+
+def port_owner(port):
+    """Name and path of the program listening on a local port (for the log), or '' if unknown."""
+    script = (f"$c = Get-NetTCPConnection -LocalPort {int(port)} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; "
+              "if ($c) { $p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $c.OwningProcess); "
+              "'{0} (PID {1}) {2}' -f $p.Name, $c.OwningProcess, $p.ExecutablePath }")
+    try:
+        return subprocess.run(['powershell', '-NoProfile', '-Command', script], capture_output=True, text=True,
+                              timeout=60, creationflags=NO_WINDOW).stdout.strip()
+    except Exception:
+        return ''
+
+
+def clear_stale_processes():
+    """Close leftover processes of THIS application copy (programs under this folder's runtime\ directory, e.g. after
+    Windows signed out or a crash left them running). Other programs are never touched; this launcher and the start
+    program that called it are kept."""
+    keep = {os.getpid(), os.getppid()}
+    runtime = str(ROOT / 'runtime').lower().replace('/', '\\')
+    script = ("Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath } | "
+              "ForEach-Object { '{0}|{1}' -f $_.ProcessId, $_.ExecutablePath }")
+    try:
+        out = subprocess.run(['powershell', '-NoProfile', '-Command', script], capture_output=True, text=True,
+                             timeout=60, creationflags=NO_WINDOW).stdout
+    except Exception as exc:
+        log(f'Could not list leftover processes: {exc}')
+        return
+    for line in out.splitlines():
+        pid, _, path = line.strip().partition('|')
+        if not pid.isdigit() or int(pid) in keep:
+            continue
+        if path.lower().replace('/', '\\').startswith(runtime + '\\'):
+            log(f'Closing leftover process {pid}: {path}')
+            subprocess.run(['taskkill', '/PID', pid, '/T', '/F'], capture_output=True, creationflags=NO_WINDOW)
+    time.sleep(3)
 
 
 def serve():
@@ -362,17 +449,26 @@ def serve():
     thread.start()
     STATE.write_text(json.dumps({'token': token, 'pid': os.getpid(), 'root': str(ROOT)}))
     try:
-        for name, port in PORTS.items():
-            if name == 'control':
-                continue
-            with socket.socket() as probe:
-                probe.bind(('127.0.0.1', port))
+        busy = [f'{name} ({port})' for name, port in PORTS.items() if name != 'control' and _port_busy(port)]
+        if busy:
+            log('Ports still in use by a previous run: ' + ', '.join(busy) + '. Closing leftover processes of this application.')
+            clear_stale_processes()
+            busy = [f'{name} ({port})' for name, port in PORTS.items() if name != 'control' and _port_busy(port)]
+            if busy:
+                for name, port in PORTS.items():
+                    if name != 'control' and _port_busy(port):
+                        log(f'Port {port} ({name}) is held by: ' + (port_owner(port) or 'unknown program'))
+                raise RuntimeError('Ports still in use by another program: ' + ', '.join(busy) + '. Restart Windows, then start again.')
+        RESTART_BACKEND_REQUEST.unlink(missing_ok=True)   # a request left from before this start is already satisfied
         start_services()
         READY = True
         log('Ready: ' + URL)
         config_hash = hashlib.sha256((DATA / 'telegraf.conf').read_bytes()).digest()
         while not STOP.wait(2):
             check_children()
+            if RESTART_BACKEND_REQUEST.exists():
+                RESTART_BACKEND_REQUEST.unlink(missing_ok=True)
+                restart_backend()
             new_hash = hashlib.sha256((DATA / 'telegraf.conf').read_bytes()).digest()
             if new_hash != config_hash and 'telegraf' in CHILDREN:
                 log('Modbus configuration changed. Reloading collector.')

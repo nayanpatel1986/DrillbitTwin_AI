@@ -42,12 +42,18 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # state detection (hysteresis: *_on to enter, *_off to leave)
     "on_bottom_enter_m": 0.5,
     "on_bottom_exit_m": 1.5,
+    "bit_below_hole_tol_m": 0.5,  # bit deeper than hole depth by more than this = invalid depth pair (state Unknown)
     "rpm_on": 10.0, "rpm_off": 5.0,
     "spm_on": 10.0, "spm_off": 5.0,
     "flow_on": 50.0, "flow_off": 25.0,
     "spp_on": 300.0, "spp_off": 150.0,
     "wob_on": 1.0, "wob_off": 0.5,
-    "bit_move_mpm": 3.0,          # bit speed above this (m/min) counts as moving
+    "bit_move_mpm": 3.0,          # bit speed above this (m/min) starts "moving"
+    "bit_move_off_mpm": 1.5,      # ... and below this it stops (hysteresis)
+    "state_hold_s": 5.0,          # a single missing reading keeps the last on/off state for up to this long
+    "classify_lookback_s": 0.0,   # extra history classified before the window (set by the API) so edge events match across pages
+    "kpi_min_classified_pct": 80.0,  # efficiency KPIs need at least this share of the window classified (not unknown / no data)
+    "bit_stuck_s": 300.0,         # bit depth constant this long while the block moves and the string is out of slips = frozen bit depth
     "min_state_s": 20.0,          # shorter state runs are merged into neighbours
     "gap_s": 30.0,                # no samples for longer than this = data gap
     # connections
@@ -74,7 +80,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "volume_change_m3": 1.0,
     # MSE (disabled until both are set and torque units are confirmed)
     "bit_diameter_in": None,
-    "torque_unit": None,          # "kNm" | "Nm" | "ft-lbf"
+    "torque_unit": None,          # "kNm" | "daNm" | "Nm" | "ft-lbf"
     # hole cleaning inputs (assumed cuttings size/density must be entered by the engineer)
     "cuttings_ds_in": None, "cuttings_sg": None,
     # approved limits for wellbore indicator levels (no level is shown without a limit)
@@ -108,6 +114,17 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "trip_tank_step_m3": 0.5,        # a trip-tank step larger than this within one sample is treated as a refill / transfer, not hole fill
     "unit_verification": {},      # {"wob": {"by", "reference", "date"}, ...} engineering confirmation of tag units / scaling
     "risk_matrix": None,           # {"likelihood_bands": [b1, b2, b3], "consequence": {"loss"|"influx"|"packoff"|"stuck": Low|Moderate|High|Critical}, "reference": str}
+    # sensor plausibility warnings on Rig Analytics pages (off until approved values are entered; units as shown on the live pages)
+    "warn_wob_over_hookload_t": None, "warn_wob_offbottom_t": None, "warn_wob_offbottom_m": None,
+    "warn_return_zero_flow_lpm": None, "warn_return_zero_s": None,
+    # operational alerts (Drilling Overview): approved thresholds - never assumed - and method settings
+    "trip_speed_limit_out_mps": None, "trip_speed_limit_in_mps": None,
+    "alert_spp_rise_pct": None, "alert_spp_fall_pct": None, "alert_spp_include_drilling": None,
+    "alert_pit_change_m3": None, "alert_pit_window_min": None,
+    "alert_overpull_t": None, "alert_overpull_crit_t": None, "alert_slackoff_t": None, "alert_slackoff_crit_t": None,
+    "alert_fresh_s": 30.0, "alert_pump_steady_pct": 3.0, "alert_pump_steady_s": 120.0, "alert_spp_baseline_min": 10.0,
+    "alert_settle_s": 120.0, "alert_baseline_stands": 5.0, "alert_accel_skip_s": 5.0, "alert_cooldown_s": 300.0,
+    "alert_rules": {},            # {rule_id: {"enabled", "approved_by", "reference", "instruction", "escalate_after_s"}}
     # targets (engineering references; never invented)
     "targets": {},
 }
@@ -115,6 +132,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
 OPERATION_LABELS = {
     "DRILLING_ROTARY": "Drilling (rotary)",
     "DRILLING_SLIDE": "Drilling (slide)",
+    "DRILLING_UNKNOWN": "Drilling (rotary/slide unknown - no RPM)",
     "CONNECTION": "Connection",
     "TRIP_IN": "Trip in",
     "TRIP_OUT": "Trip out",
@@ -123,7 +141,7 @@ OPERATION_LABELS = {
     "STATIONARY": "Stationary / other",
     "UNKNOWN": "Unknown",
 }
-DRILLING = ("DRILLING_ROTARY", "DRILLING_SLIDE")
+DRILLING = ("DRILLING_ROTARY", "DRILLING_SLIDE", "DRILLING_UNKNOWN")
 
 
 def merged_config(saved: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -144,6 +162,16 @@ def merged_config(saved: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
             cfg[key] = value if value in ("open", "closed") else None
         elif key == "flow_out_cal_ref":
             cfg[key] = str(value).strip()[:120] or None if value is not None else None
+        elif key == "alert_rules" and isinstance(value, dict):
+            rules = {}
+            for rid, rc in value.items():
+                if isinstance(rc, dict):
+                    esc = _num(rc.get("escalate_after_s"))
+                    rules[str(rid)[:40]] = {"enabled": bool(rc.get("enabled")), "approved_by": str(rc.get("approved_by") or "")[:80] or None,
+                                            "reference": str(rc.get("reference") or "")[:160] or None,
+                                            "instruction": str(rc.get("instruction") or "")[:240] or None,
+                                            "escalate_after_s": esc if esc and esc > 0 else None}
+            cfg[key] = rules
         elif key == "targets" and isinstance(value, dict):
             cfg["targets"] = {k: v for k, v in value.items() if _num(v) is not None}
         elif value is None:
@@ -157,7 +185,7 @@ def merged_config(saved: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         elif key == "slips_in_codes" and isinstance(value, list):
             codes = [_num(v) for v in value]
             cfg[key] = [c for c in codes if c is not None] or None
-        elif key == "torque_unit" and value in ("kNm", "Nm", "ft-lbf"):
+        elif key == "torque_unit" and value in ("kNm", "daNm", "Nm", "ft-lbf"):
             cfg[key] = value
         elif key in ("cost_currency", "optimization_goal") and isinstance(value, str):
             cfg[key] = value.strip()[:40] or None
@@ -254,13 +282,18 @@ def _dt_list(times: Sequence[float], gap_s: float) -> List[float]:
 class _Hyst:
     """On/off flag with hysteresis. Unknown input keeps the flag unknown."""
 
-    def __init__(self, on: float, off: float, above: bool = True):
+    def __init__(self, on: float, off: float, above: bool = True, hold_s: float = 0.0):
         self.on, self.off, self.above, self.state = on, off, above, None
+        self.hold_s, self.last_t = hold_s, None
 
-    def update(self, value: Optional[float]) -> Optional[bool]:
+    def update(self, value: Optional[float], t: Optional[float] = None) -> Optional[bool]:
         if value is None:
+            # a short dropout keeps the latched state (no flicker); a longer one makes it unknown
+            if self.state is not None and t is not None and self.last_t is not None and t - self.last_t <= self.hold_s:
+                return self.state
             self.state = None
             return None
+        self.last_t = t
         if self.above:
             if self.state:
                 self.state = value > self.off
@@ -274,41 +307,90 @@ class _Hyst:
         return self.state
 
 
+def _in_slips(row: Dict[str, Any], cfg: Dict[str, Any]) -> Optional[bool]:
+    """In slips from SLIPS_STAT codes (preferred) or the configured hook-load threshold; None when not configured / missing."""
+    codes = cfg.get("slips_in_codes")
+    if codes:
+        v = row.get("slips")
+        return None if v is None else any(abs(v - c) < 0.5 for c in codes)
+    hl = cfg.get("slips_hookload_t")
+    if hl is not None:
+        return None if row.get("hookload") is None else row["hookload"] < hl
+    return None
+
+
+def _frozen_bit_depth(rows: List[Dict[str, Any]], slips: List[Optional[bool]], cfg: Dict[str, Any]) -> List[bool]:
+    """Bit depth exactly constant for >= bit_stuck_s while the block keeps moving and the string is out of slips
+    (needs slips status - otherwise nothing is flagged)."""
+    n = len(rows)
+    out = [False] * n
+    lim = cfg.get("bit_stuck_s") or 300.0
+    i = 0
+    while i < n:
+        b0 = rows[i].get("bit_depth")
+        if b0 is None or slips[i] is not False:
+            i += 1
+            continue
+        j, travel, prev_blk = i, 0.0, rows[i].get("block")
+        while j + 1 < n and rows[j + 1].get("bit_depth") == b0 and slips[j + 1] is False and rows[j + 1]["t"] - rows[j]["t"] <= cfg["gap_s"]:
+            j += 1
+            blk = rows[j].get("block")
+            if blk is not None and prev_blk is not None:
+                travel += abs(blk - prev_blk)
+            prev_blk = blk if blk is not None else prev_blk
+        if rows[j]["t"] - rows[i]["t"] >= lim and travel >= 3.0:
+            for k in range(i, j + 1):
+                out[k] = True
+        i = j + 1
+    return out
+
+
 def primitive_states(rows: List[Dict[str, Any]], cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Per-sample physical state. Returns list of dicts with state + evidence flags."""
     times = [r["t"] for r in rows]
-    on_bottom = _Hyst(cfg["on_bottom_enter_m"], cfg["on_bottom_exit_m"], above=False)
-    rot = _Hyst(cfg["rpm_on"], cfg["rpm_off"])
-    spm = _Hyst(cfg["spm_on"], cfg["spm_off"])
-    flow = _Hyst(cfg["flow_on"], cfg["flow_off"])
-    spp = _Hyst(cfg["spp_on"], cfg["spp_off"])
-    wob = _Hyst(cfg["wob_on"], cfg["wob_off"])
-    move_limit = cfg["bit_move_mpm"] / 60.0
+    hold = cfg.get("state_hold_s") or 0.0
+    on_bottom = _Hyst(cfg["on_bottom_enter_m"], cfg["on_bottom_exit_m"], above=False, hold_s=hold)
+    rot = _Hyst(cfg["rpm_on"], cfg["rpm_off"], hold_s=hold)
+    spm = _Hyst(cfg["spm_on"], cfg["spm_off"], hold_s=hold)
+    flow = _Hyst(cfg["flow_on"], cfg["flow_off"], hold_s=hold)
+    spp = _Hyst(cfg["spp_on"], cfg["spp_off"], hold_s=hold)
+    wob = _Hyst(cfg["wob_on"], cfg["wob_off"], hold_s=hold)
+    mov = _Hyst(cfg["bit_move_mpm"] / 60.0, (cfg.get("bit_move_off_mpm") or cfg["bit_move_mpm"]) / 60.0, hold_s=hold)
+    slips = [_in_slips(r, cfg) for r in rows]
+    frozen = _frozen_bit_depth(rows, slips, cfg)
     out = []
     for i, row in enumerate(rows):
-        depth, bit = row.get("depth"), row.get("bit_depth")
+        t = times[i]
+        depth, bit = row.get("depth"), (None if frozen[i] else row.get("bit_depth"))
         off_bottom = (depth - bit) if depth is not None and bit is not None else None
-        ob = on_bottom.update(off_bottom)
-        r = rot.update(row.get("rpm"))
-        circ_flags = [f for f in (spm.update(row.get("spm")), flow.update(row.get("flow_in")), spp.update(row.get("spp"))) if f is not None]
+        below = off_bottom is not None and off_bottom < -(cfg.get("bit_below_hole_tol_m") or 0.5)
+        ob = on_bottom.update(None if below else off_bottom, t)
+        r = rot.update(row.get("rpm"), t)
+        circ_flags = [f for f in (spm.update(row.get("spm"), t), flow.update(row.get("flow_in"), t), spp.update(row.get("spp"), t)) if f is not None]
         circ = any(circ_flags) if circ_flags else None
-        w = wob.update(row.get("wob"))
+        w = wob.update(row.get("wob"), t)
+        in_slips = slips[i]
         # bit velocity from neighbouring samples (m/s, + = moving down)
         vel = None
         j0, j1 = max(0, i - 1), min(len(rows) - 1, i + 1)
-        if j1 > j0:
+        if j1 > j0 and not frozen[i]:
             b0, b1 = rows[j0].get("bit_depth"), rows[j1].get("bit_depth")
             dt = times[j1] - times[j0]
             if b0 is not None and b1 is not None and 0 < dt <= 2 * cfg["gap_s"]:
                 vel = (b1 - b0) / dt
-        moving = None if vel is None else abs(vel) >= move_limit
+        moving = mov.update(None if vel is None else abs(vel), t)
         if ob is None:
             state = "UNKNOWN"
         elif ob:
-            if w is None and circ is None:
+            if in_slips:
+                # string set in the slips: whatever the WOB reading says, the bit is not drilling
+                state = "CIRCULATING" if circ else "STATIONARY"
+            elif w is None and circ is None:
                 state = "UNKNOWN"
-            elif w and circ is not False:
-                state = "DRILLING_ROTARY" if r else ("DRILLING_SLIDE" if r is False else "DRILLING_ROTARY")
+            elif w and circ is None:
+                state = "UNKNOWN"     # WOB on bottom but no pump evidence (pump / flow / SPP missing): not called drilling
+            elif w and circ:
+                state = "DRILLING_ROTARY" if r else ("DRILLING_SLIDE" if r is False else "DRILLING_UNKNOWN")
             elif circ:
                 state = "REAMING" if (r or moving) else "CIRCULATING"
             else:
@@ -327,7 +409,8 @@ def primitive_states(rows: List[Dict[str, Any]], cfg: Dict[str, Any]) -> List[Di
             else:
                 state = "STATIONARY"
         out.append({"state": state, "off_bottom": off_bottom, "vel": vel, "moving": moving,
-                    "rotating": r, "circulating": circ, "wob_on": w})
+                    "rotating": r, "circulating": circ, "wob_on": w, "bit_below_hole": below,
+                    "in_slips": in_slips, "bit_depth_frozen": frozen[i]})
     return out
 
 
@@ -382,6 +465,7 @@ def classify_operations(rows: List[Dict[str, Any]], cfg: Dict[str, Any]) -> Dict
     n = len(rows)
     connections: List[Dict[str, Any]] = []
     trips: List[Dict[str, Any]] = []
+    provisional: Optional[Dict[str, Any]] = None
     excluded: List[Dict[str, Any]] = []   # off-bottom stretches between drilling that were NOT counted as connections, with the reason
 
     # split into drilling / non-drilling stretches
@@ -415,6 +499,17 @@ def classify_operations(rows: List[Dict[str, Any]], cfg: Dict[str, Any]) -> Dict
                                  "reason": "state unknown for most of the interval (missing / invalid bit depth or hole depth)"})
             continue
         near_bottom = max_off <= cfg["connection_max_offbottom_m"]
+        live_edge = (not bounded and k > 0 and stretches[k - 1][2] and times[a] - times[a - 1] <= cfg["gap_s"] and b == n - 1)
+        if live_edge and near_bottom and dur <= cfg["connection_max_s"] and labels[b] in ("STATIONARY", "MOVING"):
+            # off bottom after drilling, pumps off, not rotating, still going at the end of the data: a connection in
+            # progress. Shown as provisional; it is counted (and timed) only once drilling resumes.
+            for x in range(a, b + 1):
+                ops[x] = "CONNECTION" if labels[x] in ("STATIONARY", "MOVING") else labels[x]
+            provisional = {"start": t0, "duration_s": dur, "depth": rows[a].get("depth"),
+                           "evidence": f"Off bottom after drilling, bit within {cfg['connection_max_offbottom_m']:g} m of bottom, pumps off - in progress"}
+            excluded.append({"start": t0, "end": t1, "duration_s": dur, "depth": rows[a].get("depth"), "kind": "in progress",
+                             "reason": "connection still in progress at the end of the period - shown as provisional, counted when drilling resumes"})
+            continue
         if near_bottom and dur >= cfg["connection_min_s"] and not bounded:
             edge = (a == 0 or b == n - 1)
             excluded.append({"start": t0, "end": t1, "duration_s": dur, "depth": rows[a].get("depth"), "kind": "incomplete",
@@ -448,7 +543,7 @@ def classify_operations(rows: List[Dict[str, Any]], cfg: Dict[str, Any]) -> Dict
     for x in range(n):
         if ops[x] == "MOVING":
             ops[x] = "STATIONARY"
-    return {"prim": prim, "ops": ops, "connections": connections, "trips": trips, "excluded": excluded}
+    return {"prim": prim, "ops": ops, "connections": connections, "trips": trips, "excluded": excluded, "provisional": provisional}
 
 
 def _slips_flags(rows, a, b, cfg) -> Optional[List[Optional[bool]]]:
@@ -588,45 +683,91 @@ def _trip_detail(rows, prim, ops, direction, p0, p1, cfg) -> Dict[str, Any]:
 
 # ---------------------------------------------------------------- ROP / footage
 
-def rop_analysis(rows: List[Dict[str, Any]], ops: List[str], cfg: Dict[str, Any]) -> Dict[str, Any]:
+def validated_footage(rows: List[Dict[str, Any]], ops: List[str], cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Footage from the high-water mark of hole depth (shared by every page).
+
+    * Footage = increase of the running maximum of hole depth; a depth that drops and comes back
+      (noise, small corrections) is never counted twice.
+    * A rise within one gap-free sample interval and no faster than max ROP is attributed to drilling
+      (if the previous sample was drilling) or to other operations.
+    * A rise across a data gap is reported as `gap_m` (not attributed, not in footage).
+    * A rise faster than max ROP is rejected (`rejected_steps`) and becomes the new reference.
+    * A drop larger than depth_reset_m is a depth reset: the reference restarts at the new depth.
+    """
     times = [r["t"] for r in rows]
-    resets = []
-    footage_drilling = footage_other = drilling_s = 0.0
-    rejected_steps = 0
     max_rate = cfg["max_rop_mph"] / 3600.0
-    prev_i = None
-    bins: Dict[int, Dict[str, Any]] = {}
-    bin_m = cfg["rop_bin_m"] or 1.0
+    gap_s = cfg["gap_s"]
+    hw = None          # high-water mark of hole depth
+    prev_i = None      # previous sample with a depth value
+    drilling_m = other_m = gap_m = 0.0
+    rejected = 0
+    resets: List[Dict[str, Any]] = []
+    steps: List[Tuple[int, int, float]] = []   # (prev_i, i, metres) attributed to drilling
     for i, row in enumerate(rows):
         d = row.get("depth")
-        if i + 1 < len(rows):
-            dt = times[i + 1] - times[i]
-            if ops[i] in DRILLING and 0 < dt <= cfg["gap_s"]:
-                drilling_s += dt
         if d is None:
             continue
-        if prev_i is not None:
-            d0, dt = rows[prev_i]["depth"], times[i] - times[prev_i]
-            step = d - d0
-            if step < -cfg["depth_reset_m"]:
-                resets.append({"t": times[i], "from": _r(d0), "to": _r(d), "duration_s": 0})
-            elif step > 0 and dt > 0:
-                if dt <= cfg["gap_s"] and step <= max_rate * dt + 0.05:
-                    if ops[prev_i] in DRILLING:
-                        footage_drilling += step
-                        b = int(math.floor(d / bin_m))
-                        acc = bins.setdefault(b, {"m": 0.0, "s": 0.0, "t": times[i], "rows": []})
-                        acc["m"] += step
-                        acc["s"] += dt
-                        acc["rows"].append(prev_i)
-                    else:
-                        footage_other += step
+        if hw is None:
+            hw, prev_i = d, i
+            continue
+        dt = times[i] - times[prev_i]
+        if hw - d > cfg["depth_reset_m"]:
+            resets.append({"t": times[i], "from": _r(hw), "to": _r(d), "duration_s": 0})
+            hw = d
+        elif d > hw:
+            step = d - hw
+            if dt > gap_s:
+                gap_m += step
+            elif dt > 0 and step <= max_rate * dt + 0.05:
+                if ops[prev_i] in DRILLING:
+                    drilling_m += step
+                    steps.append((prev_i, i, step))
                 else:
-                    rejected_steps += 1
+                    other_m += step
+            else:
+                rejected += 1
+            hw = d
         prev_i = i
+    return {"drilling_m": drilling_m, "other_m": other_m, "gap_m": gap_m, "rejected_steps": rejected,
+            "resets": resets, "steps": steps}
+
+
+def covered_seconds(times: Sequence[float], gap_s: float) -> float:
+    """Time represented by samples: sum of sample intervals no longer than gap_s."""
+    return sum(dt for dt in (b - a for a, b in zip(times, times[1:])) if 0 < dt <= gap_s)
+
+
+def rop_analysis(rows: List[Dict[str, Any]], ops: List[str], cfg: Dict[str, Any]) -> Dict[str, Any]:
+    times = [r["t"] for r in rows]
+    drilling_s = 0.0
+    for i in range(len(rows) - 1):
+        dt = times[i + 1] - times[i]
+        if ops[i] in DRILLING and 0 < dt <= cfg["gap_s"]:
+            drilling_s += dt
+    fp = validated_footage(rows, ops, cfg)
+    footage_drilling, footage_other = fp["drilling_m"], fp["other_m"]
+    bins: Dict[int, Dict[str, Any]] = {}
+    bin_m = cfg["rop_bin_m"] or 1.0
+    for i0, i1, step in fp["steps"]:
+        b = int(math.floor(rows[i1]["depth"] / bin_m))
+        acc = bins.setdefault(b, {"m": 0.0, "s": 0.0, "t": times[i1], "rows": []})
+        acc["m"] += step
+        acc["s"] += times[i1] - times[i0]
+        acc["rows"].append(i0)
     drill_rows = [i for i, op in enumerate(ops) if op in DRILLING]
     sensor = [rows[i]["rop"] for i in drill_rows if rows[i].get("rop") is not None]
-    on_bottom_rop = footage_drilling / (drilling_s / 3600.0) if drilling_s >= 60 and footage_drilling > 0 else (0.0 if drilling_s >= 60 else None)
+    rop_note = None
+    if drilling_s < 60:
+        on_bottom_rop = None
+    elif footage_drilling > 0:
+        on_bottom_rop = footage_drilling / (drilling_s / 3600.0)
+    elif sensor and (_median(sensor) or 0) > 0.5:
+        # drilling detected and the ROP sensor shows progress, but hole depth did not increase:
+        # the hole-depth signal is suspect - no ROP value instead of a false 0.0
+        on_bottom_rop = None
+        rop_note = "Insufficient data: hole depth did not increase during drilling time while the ROP sensor shows progress - check the hole-depth signal."
+    else:
+        on_bottom_rop = 0.0
 
     by_depth = []
     for b in sorted(bins):
@@ -646,20 +787,24 @@ def rop_analysis(rows: List[Dict[str, Any]], ops: List[str], cfg: Dict[str, Any]
                  "sensor_rop": avg("rop")}
         entry["mse_psi"] = mse_psi(entry, cfg)
         by_depth.append(entry)
+    covered = covered_seconds(times, cfg["gap_s"])
     return {
         "footage_m": _r(footage_drilling + footage_other),
         "footage_drilling_m": _r(footage_drilling),
         "footage_other_m": _r(footage_other),
+        "footage_gap_m": _r(fp["gap_m"]),
         "drilling_s": _r(drilling_s, 0),
         "on_bottom_rop_mph": _r(on_bottom_rop),
-        # interval-average ROP = validated footage / elapsed time of the period with data (includes connections and other time)
-        "interval_rop_mph": _r((footage_drilling + footage_other) / ((rows[-1]["t"] - rows[0]["t"]) / 3600.0)) if len(rows) > 1 and rows[-1]["t"] > rows[0]["t"] else None,
+        "on_bottom_rop_note": rop_note,
+        # interval-average ROP = validated footage / time covered by samples (data gaps excluded)
+        "interval_rop_mph": _r((footage_drilling + footage_other) / (covered / 3600.0)) if covered >= 60 else None,
         "rop_definitions": {"on_bottom_rop_mph": "validated footage while drilling ÷ on-bottom drilling time",
-                            "interval_rop_mph": "validated footage ÷ elapsed time of the period with data (all operations)"},
+                            "interval_rop_mph": "validated footage ÷ time covered by samples (data gaps excluded, all operations)",
+                            "footage_m": "increase of the hole-depth high-water mark; rises across data gaps are reported separately (footage_gap_m) and not counted"},
         "sensor_rop_median_mph": _r(_median(sensor)),
         "sensor_rop_p90_mph": _r(sorted(sensor)[int(0.9 * (len(sensor) - 1))]) if sensor else None,
-        "depth_resets": resets,
-        "rejected_depth_steps": rejected_steps,
+        "depth_resets": fp["resets"],
+        "rejected_depth_steps": fp["rejected_steps"],
         "by_depth": by_depth,
     }
 
@@ -687,7 +832,7 @@ def mse_psi(entry: Dict[str, Any], cfg: Dict[str, Any]) -> Optional[float]:
     if cfg.get("_mse_units_ok") is False:      # real mode: WOB / RPM units not engineering-confirmed (Configure › Data source)
         return None
     wob_lbf = wob * 2204.62  # metric tonne -> lbf
-    torque_ftlbf = {"kNm": 737.562, "Nm": 0.737562, "ft-lbf": 1.0}[unit] * torque
+    torque_ftlbf = {"kNm": 737.562, "daNm": 7.37562, "Nm": 0.737562, "ft-lbf": 1.0}[unit] * torque
     rop_fph = rop / 0.3048
     return _r(4 * wob_lbf / (math.pi * d * d) + 480 * torque_ftlbf * rpm / (d * d * rop_fph), 0)
 
@@ -706,6 +851,10 @@ def mud_analysis(rows: List[Dict[str, Any]], ops: List[str], cfg: Dict[str, Any]
     events = []
     win = cfg["volume_window_min"] * 60.0
     thr = cfg["volume_change_m3"]
+    # gaps_before[k] = number of sample intervals longer than gap_s among the first k intervals (O(1) gap test below)
+    gaps_before = [0]
+    for k in range(len(times) - 1):
+        gaps_before.append(gaps_before[-1] + (1 if times[k + 1] - times[k] > cfg["gap_s"] else 0))
     j = 0
     i = 0
     n = len(rows)
@@ -719,7 +868,7 @@ def mud_analysis(rows: List[Dict[str, Any]], ops: List[str], cfg: Dict[str, Any]
         if active[j] is None or j == i:
             i += 1
             continue
-        if any(times[k + 1] - times[k] > cfg["gap_s"] for k in range(j, i)):
+        if gaps_before[i] - gaps_before[j] > 0:
             i += 1
             continue
         change = active[i] - active[j]
@@ -876,18 +1025,34 @@ def _segments(times, ops, gap_s):
 def analyse(rows: List[Dict[str, Any]], start: float, stop: float, cfg: Dict[str, Any],
             counts: Optional[List[Dict[str, int]]] = None, configured: Optional[Iterable[str]] = None,
             sample_s: Optional[float] = None) -> Dict[str, Any]:
-    rows = sorted((r for r in rows if start <= r["t"] <= stop), key=lambda r: r["t"])
     cfg = dict(cfg)
     if sample_s:
         cfg["gap_s"] = max(cfg["gap_s"], 3 * sample_s)
         cfg["min_state_s"] = max(cfg["min_state_s"], 2 * sample_s)
+    # Classification runs over the window plus `classify_lookback_s` of earlier history (when the caller supplied it),
+    # so an operation that began before the window is recognised the same way on every page and range.
+    # Everything reported (totals, KPIs, events, series) uses the window samples only.
+    lb = float(cfg.get("classify_lookback_s") or 0.0)
+    aligned = bool(counts) and len(counts) == len(rows)
+    pairs = sorted(((r, counts[i] if aligned else None) for i, r in enumerate(rows) if start - lb <= r["t"] <= stop), key=lambda p: p[0]["t"])
+    ctx_rows = [p[0] for p in pairs]
+    k0 = next((i for i, r in enumerate(ctx_rows) if r["t"] >= start), len(ctx_rows))
+    rows = ctx_rows[k0:]
+    if aligned:
+        counts = [p[1] for p in pairs[k0:]]
     times = [r["t"] for r in rows]
     quality = data_quality(rows, start, stop, cfg["gap_s"], counts, configured)
     if not rows:
         return {"start": start, "stop": stop, "sample_s": sample_s, "config": cfg, "quality": quality,
                 "segments": [], "operation_totals": [], "current": None, "rop": None, "connections": {"items": []},
                 "trips": {"items": []}, "mud": None, "events": [], "series": chart_series([], [], start, stop, cfg["gap_s"]), "_ops": [], "_rows": []}
-    cls = classify_operations(rows, cfg)
+    full = classify_operations(ctx_rows, cfg)
+    cls = {"prim": full["prim"][k0:], "ops": full["ops"][k0:],
+           # a connection is counted in the window where it starts (each connection belongs to exactly one window)
+           "connections": [c for c in full["connections"] if start <= c["start"] <= stop],
+           "trips": [tr for tr in full["trips"] if tr["end"] >= start],
+           "excluded": [e for e in full.get("excluded", []) if e["end"] >= start],
+           "provisional": full.get("provisional")}
     ops = cls["ops"]
     segments = _segments(times, ops, cfg["gap_s"])
     totals: Dict[str, float] = {}
@@ -921,15 +1086,7 @@ def analyse(rows: List[Dict[str, Any]], start: float, stop: float, cfg: Dict[str
                             "leading circulation/reaming longer than the split time is excluded. Boundaries: last drilling sample before / first drilling sample after.")}
     trips = {"items": cls["trips"]}
 
-    # current operation with confidence (share of the last 2 minutes agreeing)
-    last_t = times[-1]
-    recent = [ops[i] for i in range(len(ops)) if last_t - times[i] <= 120]
-    cur = ops[-1]
-    confidence = recent.count(cur) / len(recent) if recent else None
-    current = {"op": cur, "label": OPERATION_LABELS.get(cur, cur), "since": segments[-1]["start"], "t": last_t,
-               "confidence_pct": _r(100 * confidence, 0) if confidence is not None else None,
-               "age_s": _r(stop - last_t, 0), "activity_code": rows[-1].get("activity"),
-               "evidence": _evidence(cls["prim"][-1], rows[-1])}
+    current = _current_of(rows, ops, cls, segments, stop)
 
     events = []
     for c in conns:
@@ -944,6 +1101,23 @@ def analyse(rows: List[Dict[str, Any]], start: float, stop: float, cfg: Dict[str
         events.append({"t": ev["start"], "duration_s": ev["duration_s"], "type": ev["kind"], "evidence": ev["evidence"], "status": ev["status"]})
     for r in rop["depth_resets"]:
         events.append({"t": r["t"], "duration_s": 0, "type": "Depth reset", "evidence": f"hole depth {r['from']} -> {r['to']} m; excluded from footage", "status": "Excluded"})
+    below_n = sum(1 for p in cls["prim"] if p.get("bit_below_hole"))
+    quality["checks"] = []
+    dup_n = sum(c.get("_dup", 0) for c in (counts or []))
+    if dup_n:
+        quality["checks"].append({"key": "duplicate_samples", "label": "Records with the same time stamp", "samples": dup_n,
+                                  "rule": "more than one historian record at the same time - merged, the last record wins per signal"})
+    frozen_n = sum(1 for p in cls["prim"] if p.get("bit_depth_frozen"))
+    if frozen_n:
+        quality["checks"].append({"key": "bit_depth_frozen", "label": "Bit depth not changing while the block moves (out of slips)", "samples": frozen_n,
+                                  "rule": f"bit depth constant for at least {cfg.get('bit_stuck_s') or 300:g} s while the block travelled 3 m or more - bit depth ignored there"})
+    if below_n:
+        first_bad = next(i for i, p in enumerate(cls["prim"]) if p.get("bit_below_hole"))
+        quality["checks"].append({"key": "bit_below_hole", "label": "Bit depth deeper than hole depth", "samples": below_n,
+                                  "rule": f"bit depth > hole depth + {cfg.get('bit_below_hole_tol_m') or 0.5:g} m - samples classified Unknown"})
+        events.append({"t": times[first_bad], "duration_s": 0, "type": "Data check",
+                       "evidence": f"bit depth deeper than hole depth in {below_n} samples (hole-depth or bit-depth signal suspect); classified Unknown",
+                       "status": "Check signal"})
     for g in quality["gaps"]:
         if g["duration_s"] >= 60:
             events.append({"t": g["start"], "duration_s": g["duration_s"], "type": "Data gap", "evidence": "no samples received", "status": "No data"})
@@ -957,7 +1131,44 @@ def analyse(rows: List[Dict[str, Any]], start: float, stop: float, cfg: Dict[str
     return {"start": start, "stop": stop, "sample_s": sample_s, "config": cfg, "quality": quality,
             "segments": segments, "operation_totals": op_totals, "current": current, "rop": rop,
             "connections": connections, "trips": trips, "mud": mud, "events": events[:200], "series": series,
-            "latest": {k: rows[-1].get(k) for k in SIGNALS}, "latest_t": last_t, "_ops": ops, "_rows": rows}
+            "latest": {k: rows[-1].get(k) for k in SIGNALS}, "latest_t": times[-1], "_ops": ops, "_rows": rows}
+
+
+def _current_of(rows, ops, cls, segments, stop) -> Dict[str, Any]:
+    """Current operation with confidence (share of the last 2 minutes agreeing)."""
+    times = [r["t"] for r in rows]
+    last_t = times[-1]
+    recent = [ops[i] for i in range(len(ops)) if last_t - times[i] <= 120]
+    cur = ops[-1]
+    confidence = recent.count(cur) / len(recent) if recent else None
+    current = {"op": cur, "label": OPERATION_LABELS.get(cur, cur), "since": segments[-1]["start"], "t": last_t,
+               "confidence_pct": _r(100 * confidence, 0) if confidence is not None else None,
+               "age_s": _r(stop - last_t, 0), "activity_code": rows[-1].get("activity"),
+               "evidence": _evidence(cls["prim"][-1], rows[-1])}
+    if cur == "CONNECTION" and cls.get("provisional"):
+        current.update(label="Connection (in progress)", provisional=True, evidence=cls["provisional"]["evidence"] + "; " + current["evidence"])
+    return current
+
+
+def current_operation(rows: List[Dict[str, Any]], start: float, stop: float, cfg: Dict[str, Any],
+                      sample_s: Optional[float] = None) -> Optional[Dict[str, Any]]:
+    """Only the current operation (header / Drilling Overview): the same classification as analyse(), without
+    ROP, mud, events or chart series. None when the window has no samples."""
+    cfg = dict(cfg)
+    if sample_s:
+        cfg["gap_s"] = max(cfg["gap_s"], 3 * sample_s)
+        cfg["min_state_s"] = max(cfg["min_state_s"], 2 * sample_s)
+    lb = float(cfg.get("classify_lookback_s") or 0.0)
+    ctx = sorted((r for r in rows if start - lb <= r["t"] <= stop), key=lambda r: r["t"])
+    k0 = next((i for i, r in enumerate(ctx) if r["t"] >= start), len(ctx))
+    if k0 >= len(ctx):
+        return None
+    full = classify_operations(ctx, cfg)
+    win = ctx[k0:]
+    ops = full["ops"][k0:]
+    cls = {"prim": full["prim"][k0:], "provisional": full.get("provisional")}
+    segments = _segments([r["t"] for r in win], ops, cfg["gap_s"])
+    return _current_of(win, ops, cls, segments, stop)
 
 
 def _evidence(p, row) -> str:
@@ -970,6 +1181,10 @@ def _evidence(p, row) -> str:
         parts.append(f"RPM {row['rpm']:.0f}")
     if p["circulating"] is not None:
         parts.append("pumping" if p["circulating"] else "pumps off")
+    if p.get("in_slips") is not None:
+        parts.append("in slips" if p["in_slips"] else "out of slips")
+    if p.get("bit_depth_frozen"):
+        parts.append("bit depth frozen (ignored)")
     if p["vel"] is not None:
         parts.append(f"bit {abs(p['vel']) * 60:.1f} m/min {'down' if p['vel'] > 0 else 'up'}")
     return ", ".join(parts)

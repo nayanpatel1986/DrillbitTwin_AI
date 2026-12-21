@@ -1,4 +1,9 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { useLocation } from "react-router-dom";
+// The Reports dashboard also shows the analytics Reports section, which used to
+// live as a tab inside Rig Analytics. Loaded lazily so Settings > Well is unaffected.
+const AnalyticsReportsSection = React.lazy(() =>
+  import("../components/Analytics/rig/pages").then(m => ({ default: m.ReportsPage })));
 import {
   Box,
   Typography,
@@ -191,6 +196,9 @@ export default function WellPage() {
   const [activeWell, setActiveWell] = useState(null);
   const [summary, setSummary] = useState(null);
   const [tab, setTab] = useState(0);
+  // /reports gains a leading Reports tab; /well keeps its original two.
+  const onReportsDashboard = useLocation().pathname === "/reports";
+  const firstWellTab = onReportsDashboard ? 1 : 0;
   const [serviceTypes, setServiceTypes] = useState([]);
   const [notification, setNotification] = useState({
     open: false,
@@ -1027,6 +1035,13 @@ export default function WellPage() {
             },
           }}
         >
+          {onReportsDashboard && (
+            <Tab
+              icon={<FileText size={15} />}
+              iconPosition="start"
+              label="Reports"
+            />
+          )}
           <Tab
             icon={<FileText size={15} />}
             iconPosition="start"
@@ -1040,8 +1055,11 @@ export default function WellPage() {
         </Tabs>
       </Paper>
       <Box sx={{ mt: -1 }}>
-        {tab === 0 && <WellReport wells={wells} />}
-        {tab === 1 && <WellDataArchive wells={wells} />}
+        {onReportsDashboard && tab === 0 && (
+          <React.Suspense fallback={null}><AnalyticsReportsSection /></React.Suspense>
+        )}
+        {tab === firstWellTab && <WellReport wells={wells} />}
+        {tab === firstWellTab + 1 && <WellDataArchive wells={wells} />}
       </Box>
 
       <Dialog

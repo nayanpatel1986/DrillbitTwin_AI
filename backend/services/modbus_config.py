@@ -6,7 +6,7 @@ from auth.router import get_current_user
 from pydantic import BaseModel
 from typing import Optional, List
 from datetime import datetime
-from services.telegraf_sync import runtime_field_name, sync_telegraf_config
+from services.telegraf_sync import runtime_field_name, sync_telegraf_config, GENERATOR_DEVICE_TYPES, GENERATOR_SLOTS
 
 router = APIRouter(prefix="/modbus-config", tags=["modbus-config"])
 
@@ -19,7 +19,115 @@ def normalize_register_for_device(device: ModbusDevice, register_data: dict) -> 
     return normalized
 
 
+
+# ── CAT EMCP 4.4 power pack (generator controller) ────────────────────────────
+# Register reference: CAT EMCP 4 SCADA Data Links, Appendix A.
+# Addresses below are 0-based Modbus addresses; the CAT document numbers them from 1, so the
+# comment on each line gives the CAT register number for cross-checking against the manual.
+# Engineering value = raw * scale + offset. raw_min/raw_max carry the CAT "not available" band:
+# anything above raw_max is a status code, not a measurement, and is discarded.
+# FC03 (read holding registers) only - the application never writes to a generator controller.
+# Verified against the Cat EMCP 4 SCADA Data Links manual (LEBE0010), Appendix A.
+U16_MAX = 64255.0           # CAT: 16-bit values above this are error/not-available codes
+U32_MAX = 4211081215.0      # CAT: 32-bit values above this are error/not-available codes
+# Power factor is the one channel with a narrower documented range: -1.0 to 1.0 at 1/16384 per
+# bit, so the highest valid raw reading is 32768. Allowing the usual 64255 here would let a bad
+# reading through as a power factor of up to 2.92.
+PF_MAX = 32768.0
+
+CAT_POWERPACK_REGISTERS = [
+    # ── Generator output ──────────────────────────────────────────────────────
+    {"field_name": "generator_voltage_v",     "register_type": "holding", "function_code": 3, "address": 99,  "data_type": "UINT16", "byte_order": "AB",   "scale": 1.0,              "offset": 0.0,        "unit": "V",    "raw_min": 0.0, "raw_max": U16_MAX},   # CAT 100
+    {"field_name": "generator_current_a",     "register_type": "holding", "function_code": 3, "address": 100, "data_type": "UINT16", "byte_order": "AB",   "scale": 1.0,              "offset": 0.0,        "unit": "A",    "raw_min": 0.0, "raw_max": U16_MAX},   # CAT 101
+    {"field_name": "generator_frequency_hz",  "register_type": "holding", "function_code": 3, "address": 101, "data_type": "UINT16", "byte_order": "AB",   "scale": 0.0078125,        "offset": 0.0,        "unit": "Hz",   "raw_min": 0.0, "raw_max": U16_MAX},   # CAT 102
+    {"field_name": "power_factor",            "register_type": "holding", "function_code": 3, "address": 102, "data_type": "UINT16", "byte_order": "AB",   "scale": 6.103515625e-05,  "offset": -1.0,       "unit": "",     "raw_min": 0.0, "raw_max": PF_MAX},    # CAT 103
+    {"field_name": "generator_load_pct",      "register_type": "holding", "function_code": 3, "address": 104, "data_type": "UINT16", "byte_order": "AB",   "scale": 0.0078125,        "offset": -251.0,     "unit": "%",    "raw_min": 0.0, "raw_max": U16_MAX},   # CAT 105
+    {"field_name": "active_power_kw",         "register_type": "holding", "function_code": 3, "address": 105, "data_type": "UINT32", "byte_order": "ABCD", "scale": 0.001,            "offset": -2000000.0, "unit": "kW",   "raw_min": 0.0, "raw_max": U32_MAX},   # CAT 106
+    # ── Line voltages and phase currents ──────────────────────────────────────
+    {"field_name": "voltage_ry_v",            "register_type": "holding", "function_code": 3, "address": 107, "data_type": "UINT16", "byte_order": "AB",   "scale": 1.0,              "offset": 0.0,        "unit": "V",    "raw_min": 0.0, "raw_max": U16_MAX},   # CAT 108
+    {"field_name": "voltage_yb_v",            "register_type": "holding", "function_code": 3, "address": 108, "data_type": "UINT16", "byte_order": "AB",   "scale": 1.0,              "offset": 0.0,        "unit": "V",    "raw_min": 0.0, "raw_max": U16_MAX},   # CAT 109
+    {"field_name": "voltage_br_v",            "register_type": "holding", "function_code": 3, "address": 109, "data_type": "UINT16", "byte_order": "AB",   "scale": 1.0,              "offset": 0.0,        "unit": "V",    "raw_min": 0.0, "raw_max": U16_MAX},   # CAT 110
+    {"field_name": "current_r_a",             "register_type": "holding", "function_code": 3, "address": 110, "data_type": "UINT16", "byte_order": "AB",   "scale": 1.0,              "offset": 0.0,        "unit": "A",    "raw_min": 0.0, "raw_max": U16_MAX},   # CAT 111
+    {"field_name": "current_y_a",             "register_type": "holding", "function_code": 3, "address": 111, "data_type": "UINT16", "byte_order": "AB",   "scale": 1.0,              "offset": 0.0,        "unit": "A",    "raw_min": 0.0, "raw_max": U16_MAX},   # CAT 112
+    {"field_name": "current_b_a",             "register_type": "holding", "function_code": 3, "address": 112, "data_type": "UINT16", "byte_order": "AB",   "scale": 1.0,              "offset": 0.0,        "unit": "A",    "raw_min": 0.0, "raw_max": U16_MAX},   # CAT 113
+    # ── Power and energy ──────────────────────────────────────────────────────
+    {"field_name": "apparent_power_kva",      "register_type": "holding", "function_code": 3, "address": 137, "data_type": "UINT32", "byte_order": "ABCD", "scale": 0.001,            "offset": -2000000.0, "unit": "kVA",  "raw_min": 0.0, "raw_max": U32_MAX},   # CAT 138
+    {"field_name": "reactive_power_kvar",     "register_type": "holding", "function_code": 3, "address": 140, "data_type": "UINT32", "byte_order": "ABCD", "scale": 0.001,            "offset": -2000000.0, "unit": "kVAR", "raw_min": 0.0, "raw_max": U32_MAX},   # CAT 141
+    {"field_name": "energy_exported_kwh",     "register_type": "holding", "function_code": 3, "address": 143, "data_type": "UINT32", "byte_order": "ABCD", "scale": 1.0,              "offset": 0.0,        "unit": "kWh",  "raw_min": 0.0, "raw_max": U32_MAX},   # CAT 144
+    # ── Engine ────────────────────────────────────────────────────────────────
+    {"field_name": "fuel_level_pct",          "register_type": "holding", "function_code": 3, "address": 197, "data_type": "UINT16", "byte_order": "AB",   "scale": 0.0078125,        "offset": -251.0,     "unit": "%",    "raw_min": 0.0, "raw_max": U16_MAX},   # CAT 198
+    {"field_name": "engine_oil_temp_c",       "register_type": "holding", "function_code": 3, "address": 198, "data_type": "UINT16", "byte_order": "AB",   "scale": 0.03125,          "offset": -273.0,     "unit": "\u00b0C",   "raw_min": 0.0, "raw_max": U16_MAX},   # CAT 199
+    {"field_name": "engine_oil_pressure_kpa", "register_type": "holding", "function_code": 3, "address": 199, "data_type": "UINT16", "byte_order": "AB",   "scale": 0.125,            "offset": 0.0,        "unit": "kPa",  "raw_min": 0.0, "raw_max": U16_MAX},   # CAT 200
+    {"field_name": "engine_coolant_temp_c",   "register_type": "holding", "function_code": 3, "address": 200, "data_type": "UINT16", "byte_order": "AB",   "scale": 0.03125,          "offset": -273.0,     "unit": "\u00b0C",   "raw_min": 0.0, "raw_max": U16_MAX},   # CAT 201
+    {"field_name": "battery_voltage_v",       "register_type": "holding", "function_code": 3, "address": 201, "data_type": "UINT16", "byte_order": "AB",   "scale": 0.05,             "offset": 0.0,        "unit": "V",    "raw_min": 0.0, "raw_max": U16_MAX},   # CAT 202
+    {"field_name": "engine_rpm",              "register_type": "holding", "function_code": 3, "address": 202, "data_type": "UINT16", "byte_order": "AB",   "scale": 0.125,            "offset": 0.0,        "unit": "rpm",  "raw_min": 0.0, "raw_max": U16_MAX},   # CAT 203
+    {"field_name": "engine_hours",            "register_type": "holding", "function_code": 3, "address": 203, "data_type": "UINT32", "byte_order": "ABCD", "scale": 0.05,             "offset": 0.0,        "unit": "hrs",  "raw_min": 0.0, "raw_max": U32_MAX},   # CAT 204
+]
+
+# GENERATOR_DEVICE_TYPES / GENERATOR_SLOTS are defined in telegraf_sync and imported above, so the
+# configuration API and the collector configuration can never disagree about which devices are
+# generator controllers.
+
 # ── Default registers per device type ──────────────────────
+# ─────────────────────────────────────────────────────────────────────────────
+# Dynamic Gas Blending skid (DGB).
+#
+# Field names follow the P&ID tag of each instrument so a reading can always be
+# traced back to the device on the skid.
+#
+# EVERY ADDRESS BELOW IS A PLACEHOLDER. The skid PLC's own register map has not
+# been supplied, so the addresses are sequential stand-ins and must be set from
+# that map, per tag, before the PLC is connected. Data type and byte order may
+# also need changing to match the PLC. Nothing here is read from the plant until
+# that is done.
+#
+# The skid is monitored only. DrillBit Twin never writes to it.
+# ─────────────────────────────────────────────────────────────────────────────
+DGB_ANALOGUE = [
+    # field_name                      P&ID tag   unit     placeholder address
+    ("gas_inlet_pressure_psi",        "PT-101",  "psi",   0),
+    ("gas_inlet_temperature_c",       "TT-101",  "\u00b0C",    2),
+    ("cascade_inlet_pressure_psi",    "PT-102",  "psi",   4),
+    ("skid_outlet_pressure_psi",      "PT-103",  "psi",   6),
+    ("skid_outlet_temperature_c",     "TT-102",  "\u00b0C",    8),
+    ("heater_outlet_temperature_c",   "TT-103",  "\u00b0C",   10),
+    ("heater_control_temperature_c",  "TT-104",  "\u00b0C",   12),
+    ("skid_outlet_mass_flow_m3h",     "MFM-101", "m\u00b3/h",  14),
+    ("cumulative_gas_flow_m3",        "MFM-101", "m\u00b3",    16),
+]
+
+# Each valve reports two separate contacts. Both are read; the state is worked out
+# from the pair, so a valve stuck between positions or wired wrong is visible
+# rather than silently reported as open or closed.
+DGB_VALVES = [
+    # prefix                        description                      open tag    closed tag  open addr
+    ("esd_101_inlet",               "Gas inlet shut-off ESD-101",    "ZSO-101",  "ZSC-101",   0),
+    ("esd_101a_cascade_inlet",      "Cascade inlet ESD-101A",        "ZSO-101",  "ZSC-101",   2),
+    ("esd_102_skid_outlet",         "Skid outlet shut-off ESD-102",  "ZSO-104",  "ZSC-104",   4),
+    ("bdv_101_blowdown",            "Blowdown BDV-101",              "ZSO-105",  "ZSC-105",   6),
+    ("bdv_102_outlet_blowdown",     "Skid outlet blowdown BDV-102",  "ZSO-106",  "ZSC-106",   8),
+    ("lcv_101_kod_drain",           "KOD-101 drain LCV-101",         "ZSO-101",  "ZSC-101",  10),
+    ("lcv_102_filter_drain",        "Filter CF-101A drain LCV-102",  "ZSO-102",  "ZSC-102",  12),
+    ("lcv_103_condensate_drain",    "Condensate tank drain LCV-103", "ZSO-103",  "ZSC-103",  14),
+]
+
+DGB_GAS_SKID_REGISTERS = (
+    [{"field_name": name, "register_type": "holding", "function_code": 3, "address": addr,
+      "data_type": "FLOAT32", "byte_order": "ABCD", "scale": 1.0, "offset": 0.0, "unit": unit}
+     for name, tag, unit, addr in DGB_ANALOGUE]
+    + [{"field_name": prefix + suffix, "register_type": "discrete", "function_code": 2,
+        "address": addr + step, "data_type": "UINT16", "byte_order": "AB",
+        "scale": 1.0, "offset": 0.0, "unit": ""}
+       for prefix, desc, open_tag, closed_tag, addr in DGB_VALVES
+       for suffix, step in (("_open_fb", 0), ("_closed_fb", 1))]
+)
+
+# P&ID tag and description per field, for the commissioning sheet and the UI.
+DGB_FIELD_NOTES = {name: {"tag": tag, "unit": unit} for name, tag, unit, _ in DGB_ANALOGUE}
+for _prefix, _desc, _open, _closed, _a in DGB_VALVES:
+    DGB_FIELD_NOTES[_prefix + "_open_fb"] = {"tag": _open, "unit": "", "valve": _desc, "contact": "open"}
+    DGB_FIELD_NOTES[_prefix + "_closed_fb"] = {"tag": _closed, "unit": "", "valve": _desc, "contact": "closed"}
+
 DEFAULT_REGISTERS = {
     "engine": [
         {"field_name": "RPM", "register_type": "holding", "address": 0, "data_type": "FLOAT32", "scale": 1.0, "unit": "rpm"},
@@ -36,6 +144,8 @@ DEFAULT_REGISTERS = {
         {"field_name": "TotalReactivePower", "register_type": "holding", "address": 140, "data_type": "UINT32", "scale": 1.0, "unit": "kVAR"},
         {"field_name": "TotalPercentKW", "register_type": "holding", "address": 104, "data_type": "UINT16", "scale": 1.0, "unit": "%"},
     ],
+    "catpowerpack": CAT_POWERPACK_REGISTERS,
+    "dgb": DGB_GAS_SKID_REGISTERS,
     "mudpump": [
         {"field_name": "SPM", "register_type": "holding", "address": 0, "data_type": "FLOAT32", "scale": 1.0, "unit": "spm"},
         {"field_name": "DischargePressure", "register_type": "holding", "address": 2, "data_type": "FLOAT32", "scale": 1.0, "unit": "psi"},
@@ -136,9 +246,12 @@ class RegisterCreate(BaseModel):
     data_type: str = "FLOAT32"
     byte_order: str = "ABCD"
     scale: float = 1.0
+    offset: float = 0.0
     unit: Optional[str] = None
     min_value: Optional[float] = None
     max_value: Optional[float] = None
+    raw_min: Optional[float] = None
+    raw_max: Optional[float] = None
 
 
 class RegisterResponse(BaseModel):
@@ -151,9 +264,12 @@ class RegisterResponse(BaseModel):
     data_type: str
     byte_order: str
     scale: float
+    offset: Optional[float] = 0.0
     unit: Optional[str]
     min_value: Optional[float]
     max_value: Optional[float]
+    raw_min: Optional[float] = None
+    raw_max: Optional[float] = None
 
     class Config:
         from_attributes = True
@@ -170,6 +286,8 @@ class DeviceCreate(BaseModel):
     baud_rate: int = 9600
     timeout: str = "1s"
     measurement_name: str = "rig_sensors"
+    poll_interval: Optional[str] = None
+    generator_slot: Optional[str] = None
 
 
 class DeviceUpdate(DeviceCreate):
@@ -189,10 +307,38 @@ class DeviceResponse(BaseModel):
     baud_rate: int
     timeout: str
     measurement_name: str
+    poll_interval: Optional[str] = None
+    generator_slot: Optional[str] = None
     registers: List[RegisterResponse] = []
 
     class Config:
         from_attributes = True
+
+
+def _assign_generator_slot(db, device, requested=None):
+    """Give a generator controller its own gs1..gs4 slot.
+
+    The slot is what keeps the four power packs apart everywhere downstream, so it is assigned
+    once, is unique, and is never handed to a non-generator device.
+    """
+    if device.device_type not in GENERATOR_DEVICE_TYPES:
+        device.generator_slot = None
+        return
+    taken = {
+        row.generator_slot
+        for row in db.query(ModbusDevice).filter(ModbusDevice.id != device.id).all()
+        if row.generator_slot
+    }
+    wanted = (requested or device.generator_slot or "").strip().lower()
+    if wanted and wanted not in GENERATOR_SLOTS:
+        raise HTTPException(status_code=400, detail=f"Generator slot must be one of {', '.join(GENERATOR_SLOTS)}")
+    if wanted and wanted in taken:
+        raise HTTPException(status_code=409, detail=f"Generator slot {wanted} is already used by another device")
+    if not wanted:
+        wanted = next((slot for slot in GENERATOR_SLOTS if slot not in taken), None)
+        if wanted is None:
+            raise HTTPException(status_code=409, detail="All four generator slots (gs1-gs4) are already in use")
+    device.generator_slot = wanted
 
 
 def require_admin(current_user: User = Depends(get_current_user)):
@@ -215,9 +361,11 @@ def create_device(
     _: User = Depends(require_admin),
 ):
     data_dict = device_data.dict()
+    requested_slot = data_dict.pop("generator_slot", None)
     new_device = ModbusDevice(**data_dict)
     db.add(new_device)
     db.flush()
+    _assign_generator_slot(db, new_device, requested_slot)
 
     # Auto-populate default registers
     defaults = DEFAULT_REGISTERS.get(device_data.device_type, [])
@@ -240,8 +388,12 @@ def update_device(
     device = db.query(ModbusDevice).filter(ModbusDevice.id == device_id).first()
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
-    for key, value in device_data.dict(exclude_unset=True).items():
+    changes = device_data.dict(exclude_unset=True)
+    requested_slot = changes.pop("generator_slot", None)
+    for key, value in changes.items():
         setattr(device, key, value)
+    if requested_slot is not None or device.device_type not in GENERATOR_DEVICE_TYPES:
+        _assign_generator_slot(db, device, requested_slot)
     db.commit()
     db.refresh(device)
     sync_telegraf_config()

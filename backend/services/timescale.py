@@ -11,8 +11,28 @@ from services.telemetry_contract import DISCRETE_FIELDS, finite, record_quality
 
 
 import threading
+import time as _time
 _LATEST_STATE = {}
 _LATEST_LOCK = threading.Lock()
+
+# History cache for rolling ("last N hours") trend requests. Buckets that are complete never change, so only the newest
+# minutes and the partial first bucket are re-read from the database; the result is the same as a full query.
+# Safety: the newest HIST_MARGIN_S are always re-read, every series is fully re-read every HIST_FULL_EVERY_S, and any
+# delete or back-dated write clears the cache. Read-only; nothing is invented or interpolated.
+_HIST_CACHE = {}
+_HIST_LOCK = threading.Lock()
+HIST_MARGIN_S = 120
+HIST_FULL_EVERY_S = 300
+HIST_MAX_KEYS = 12
+HIST_LIVE_SLACK_S = 5
+RAW_SAMPLE_S = 0.5          # collector interval: how many unaveraged samples a window holds
+_HIST_SPAN = {3: 900, 10: 3600, 30: 21600, 120: 86400, 600: 259200, 1800: 604800, 7200: 2592000}
+
+
+def clear_history_cache(measurement=None):
+    with _HIST_LOCK:
+        for key in [k for k in _HIST_CACHE if measurement is None or k[0] == measurement]:
+            _HIST_CACHE.pop(key, None)
 
 
 class TimescaleWrapper:
@@ -43,6 +63,28 @@ class TimescaleWrapper:
         value, unit = int(match.group(1)), match.group(2)
         seconds = value * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800, "y": 31536000}[unit]
         return datetime.now(timezone.utc) - timedelta(seconds=seconds)
+
+    # Bucket sizes the server may choose, smallest first. A request that asks for a maximum number of points is
+    # answered with the smallest of these that stays within it, so the browser receives display-ready data and never
+    # has to thin, average or re-bucket anything itself.
+    BUCKET_LADDER = (3, 10, 30, 120, 600, 1800, 7200, 21600, 43200)
+
+    @staticmethod
+    def _bucket_for_points(duration_seconds, bucket, points):
+        """Coarsen `bucket` until the window fits in `points` samples. Server-side only; nothing is interpolated."""
+        try:
+            points = int(points)
+        except (TypeError, ValueError):
+            return bucket
+        if points <= 0 or duration_seconds <= 0:
+            return bucket
+        # bucket 0 = unaveraged samples, about one every RAW_SAMPLE_S
+        if duration_seconds / (bucket or RAW_SAMPLE_S) <= points:
+            return bucket
+        for step in TimescaleWrapper.BUCKET_LADDER:
+            if step > bucket and duration_seconds / step <= points:
+                return step
+        return TimescaleWrapper.BUCKET_LADDER[-1]
 
     @staticmethod
     def _bucket_seconds(duration_seconds):
@@ -159,12 +201,15 @@ class TimescaleWrapper:
     def query_device_latest(self, device_name, measurement="modbus"):
         return self._latest(measurement, device_name)
 
-    def _query_window(self, start, stop, measurement, fields=None, device_name=None):
+    def _query_window(self, start, stop, measurement, fields=None, device_name=None, points=None):
         measurement = self._measurement(measurement)
         start, stop = self._utc(start), self._utc(stop)
         if stop <= start:
             raise ValueError("History requires start before stop")
-        bucket = self._bucket_seconds((stop - start).total_seconds())
+        span = (stop - start).total_seconds()
+        bucket = self._bucket_seconds(span)
+        if points:
+            bucket = self._bucket_for_points(span, bucket, points)
         params = {"start": start, "stop": stop}
         device_clause = ""
         if device_name is not None:
@@ -187,8 +232,83 @@ class TimescaleWrapper:
                 rows.append(row)
             return rows
 
-        params["bucket"] = f"{bucket} seconds"
-        params["last_fields"] = list(DISCRETE_FIELDS)
+        stop_is_now = abs((datetime.now(timezone.utc) - stop).total_seconds()) <= HIST_LIVE_SLACK_S
+        if not stop_is_now or bucket not in _HIST_SPAN:
+            rows = self._bucket_rows(start, stop, measurement, fields, device_name, bucket)
+            return [rows[k] for k in sorted(rows)]
+        return self._cached_bucket_rows(start, stop, measurement, fields, device_name, bucket)
+
+    @staticmethod
+    def bucket_for_buckets(duration_seconds, target_buckets, floor_bucket=None):
+        """Bucket length that divides the window into about `target_buckets` parts.
+
+        Used for the envelope queries, where the caller knows exactly how many points its chart can show. It never
+        goes finer than the bucket the server would have chosen anyway, so asking for a big number cannot turn into
+        a heavier query than the current behaviour; 0 (unaveraged samples) stays 0.
+        """
+        default = TimescaleWrapper._bucket_seconds(duration_seconds) if floor_bucket is None else floor_bucket
+        if not default:
+            return 0
+        try:
+            target = int(target_buckets)
+        except (TypeError, ValueError):
+            return default
+        if target <= 0 or duration_seconds <= 0:
+            return default
+        return max(default, int(math.ceil(duration_seconds / target)))
+
+    def envelope_rows(self, start, stop, measurement, fields, bucket, device_name=None):
+        """Per bucket and field: the lowest and highest sample, with the time each was measured, plus the last value.
+
+        This is what a chart needs: averaging a bucket hides a pressure spike, while the lowest and highest sample of
+        the bucket keep it. Same source rows and the same single scan as the averaged query - no second pipeline, and
+        nothing is interpolated or invented: every value returned is a sample that was actually recorded.
+        Returns {(bucket epoch seconds, field): {vmin, tmin, vmax, tmax, vlast, n}}.
+        """
+        measurement = self._measurement(measurement)
+        start, stop = self._utc(start), self._utc(stop)
+        params = {"start": start, "stop": stop, "bucket": f"{int(bucket)} seconds"}
+        device_clause = ""
+        if device_name is not None:
+            device_clause = " AND tags->>'device_name' = :device_name"
+            params["device_name"] = str(device_name)
+        field_clause = ""
+        if fields:
+            field_clause = " AND item.key = ANY(:fields)"
+            params["fields"] = list(fields)
+        statement = text(
+            "SELECT date_bin(CAST(:bucket AS interval), s.t, TIMESTAMPTZ '1970-01-01') AS bucket, s.key, "
+            "(array_agg(s.v ORDER BY s.v ASC))[1] AS vmin, "
+            "(array_agg(s.t ORDER BY s.v ASC))[1] AS tmin, "
+            "(array_agg(s.v ORDER BY s.v DESC))[1] AS vmax, "
+            "(array_agg(s.t ORDER BY s.v DESC))[1] AS tmax, "
+            "(array_agg(s.v ORDER BY s.t DESC))[1] AS vlast, "
+            "count(s.v) AS n FROM ("
+            "  SELECT time AS t, item.key AS key, CASE WHEN item.value ~ "
+            "    '^-?[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$' THEN item.value::double precision END AS v"
+            f"  FROM telemetry.{measurement} CROSS JOIN LATERAL jsonb_each_text(fields) AS item"
+            "  WHERE time >= :start AND time <= :stop" + device_clause + field_clause +
+            ") s WHERE s.v IS NOT NULL GROUP BY bucket, s.key ORDER BY bucket"
+        )
+        with engine.connect() as connection:
+            records = connection.execute(statement, params).mappings().all()
+        out = {}
+        for record in records:
+            key = (int(self._utc(record["bucket"]).timestamp()), record["key"])
+            out[key] = {
+                "vmin": record["vmin"], "tmin": self._utc(record["tmin"]).timestamp(),
+                "vmax": record["vmax"], "tmax": self._utc(record["tmax"]).timestamp(),
+                "vlast": record["vlast"], "n": int(record["n"] or 0),
+            }
+        return out
+
+    def _bucket_rows(self, start, stop, measurement, fields, device_name, bucket):
+        """Bucketed AVG (last value for discrete fields) between start and stop: {bucket epoch seconds: row}."""
+        params = {"start": start, "stop": stop, "bucket": f"{bucket} seconds", "last_fields": list(DISCRETE_FIELDS)}
+        device_clause = ""
+        if device_name is not None:
+            device_clause = " AND tags->>'device_name' = :device_name"
+            params["device_name"] = str(device_name)
         field_clause = ""
         if fields:
             field_clause = " AND item.key = ANY(:fields)"
@@ -210,17 +330,57 @@ class TimescaleWrapper:
         for record in records:
             if record["value"] is None:
                 continue
-            stamp = self._utc(record["bucket"]).isoformat()
-            row = merged.setdefault(stamp, {"time": stamp, "_sample_interval_ms": bucket * 1000})
+            stamp_dt = self._utc(record["bucket"])
+            epoch = int(stamp_dt.timestamp())
+            row = merged.get(epoch)
+            if row is None:
+                row = merged[epoch] = {"time": stamp_dt.isoformat(), "_sample_interval_ms": bucket * 1000}
             row[record["key"]] = round(float(record["value"]), 2)
-        return list(merged.values())
+        return merged
 
-    def query_range(self, range_str="-5m", measurement="realtime_drilling", fields=None):
+    def _cached_bucket_rows(self, start, stop, measurement, fields, device_name, bucket):
+        key = (measurement, device_name, tuple(sorted(fields)) if fields else None, bucket)
+        start_s, stop_s = start.timestamp(), stop.timestamp()
+        head_end = int(math.ceil(start_s / bucket)) * bucket    # first bucket boundary at or after start
+        now = _time.time()
+        with _HIST_LOCK:
+            entry = _HIST_CACHE.get(key)
+        usable = (entry is not None and now - entry["full_at"] < HIST_FULL_EVERY_S
+                  and entry["start"] <= head_end < entry["closed"])
+        if not usable:
+            rows = self._bucket_rows(start, stop, measurement, fields, device_name, bucket)
+            complete = {k: v for k, v in rows.items() if k >= head_end}
+            new_entry = {"rows": complete, "start": head_end, "closed": int(stop_s // bucket) * bucket, "full_at": now}
+            out = rows
+        else:
+            tail_from = int((entry["closed"] - HIST_MARGIN_S) // bucket) * bucket
+            tail_from = max(tail_from, head_end)
+            out = {}
+            if head_end > start_s:
+                out.update(self._bucket_rows(start, datetime.fromtimestamp(head_end, timezone.utc) - timedelta(microseconds=1),
+                                             measurement, fields, device_name, bucket))
+            out.update({k: v for k, v in entry["rows"].items() if head_end <= k < tail_from})
+            tail = self._bucket_rows(datetime.fromtimestamp(tail_from, timezone.utc), stop, measurement, fields, device_name, bucket)
+            out.update(tail)
+            kept = {k: v for k, v in entry["rows"].items() if k < tail_from}
+            kept.update(tail)
+            new_entry = {"rows": kept, "start": entry["start"], "closed": int(stop_s // bucket) * bucket, "full_at": entry["full_at"]}
+        span_floor = stop_s - _HIST_SPAN[bucket] - 2 * bucket
+        new_entry["rows"] = {k: v for k, v in new_entry["rows"].items() if k >= span_floor}
+        new_entry["start"] = max(new_entry["start"], int(-(-span_floor // bucket) * bucket))
+        with _HIST_LOCK:
+            _HIST_CACHE.pop(key, None)
+            _HIST_CACHE[key] = new_entry
+            while len(_HIST_CACHE) > HIST_MAX_KEYS:
+                _HIST_CACHE.pop(next(iter(_HIST_CACHE)))
+        return [dict(out[k]) for k in sorted(out) if start_s - bucket < k <= stop_s]
+
+    def query_range(self, range_str="-5m", measurement="realtime_drilling", fields=None, points=None):
         stop = datetime.now(timezone.utc)
-        return self._query_window(self._range_start(range_str), stop, measurement, fields)
+        return self._query_window(self._range_start(range_str), stop, measurement, fields, points=points)
 
-    def query_custom_range(self, start_iso, stop_iso, measurement="realtime_drilling", fields=None):
-        return self._query_window(start_iso, stop_iso, measurement, fields)
+    def query_custom_range(self, start_iso, stop_iso, measurement="realtime_drilling", fields=None, points=None):
+        return self._query_window(start_iso, stop_iso, measurement, fields, points=points)
 
     def query_device_range(self, device_name, range_str="-1h", measurement="modbus", fields=None):
         stop = datetime.now(timezone.utc)
@@ -236,6 +396,7 @@ class TimescaleWrapper:
 
     def delete_measurement_data(self, start_iso, stop_iso, measurement):
         measurement = self._measurement(measurement)
+        clear_history_cache(measurement)
         with engine.begin() as connection:
             connection.execute(
                 text(f"DELETE FROM telemetry.{measurement} WHERE time >= :start AND time < :stop"),
@@ -248,6 +409,8 @@ class TimescaleWrapper:
 
     def write_values(self, measurement, timestamp, fields, tags=None):
         measurement = self._measurement(measurement)
+        if (datetime.now(timezone.utc) - self._utc(timestamp)).total_seconds() > HIST_MARGIN_S / 2:
+            clear_history_cache(measurement)       # back-dated write: cached buckets may be affected
         clean = {key: value for key, value in dict(fields).items() if value is not None and not (isinstance(value, float) and not math.isfinite(value))}
         with engine.begin() as connection:
             connection.execute(

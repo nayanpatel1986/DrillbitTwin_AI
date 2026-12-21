@@ -19,8 +19,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 G = 9.80665
 STEEL_KGM3 = 7850.0
-TORQUE_TO_KNM = {"kNm": 1.0, "Nm": 0.001, "ft-lbf": 0.0013558179}
-DRILLING = ("DRILLING_ROTARY", "DRILLING_SLIDE")
+TORQUE_TO_KNM = {"kNm": 1.0, "daNm": 0.01, "Nm": 0.001, "ft-lbf": 0.0013558179}
+DRILLING = ("DRILLING_ROTARY", "DRILLING_SLIDE", "DRILLING_UNKNOWN")
 TRIPS = ("TRIP_IN", "TRIP_OUT")
 KIND_LABEL = {"bit": "Bit", "bha": "BHA tools", "dc": "Drill collars", "hwdp": "HWDP", "dp": "Drill pipe"}
 

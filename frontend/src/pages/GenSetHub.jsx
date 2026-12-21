@@ -3,6 +3,8 @@ import { Box, Paper, Typography } from '@mui/material';
 import { Activity, Clock, Cpu, Droplets, Fuel, PlugZap, Thermometer, Zap } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { useRealtimeData } from '../hooks/useRealtimeData';
+import { usePowerPlant, duration } from '../hooks/usePowerPlant';
+import { genState, isRunning, STATE_VIEW } from './powerPlant';
 import { EdrView } from './EDR';
 
 const GENERATORS = [
@@ -23,7 +25,7 @@ const ELECTRICAL = [
     ['Frequency', 'frequency', 'Hz', '#34d399', Activity],
     ['Voltage L-L', 'voltage', 'V', '#f472b6', PlugZap],
     ['Power Factor', 'power_factor', '', '#818cf8', Cpu],
-    ['Oil Pressure', 'oil_pressure', 'psi', '#facc15', Droplets],
+    ['Oil Pressure', 'oil_pressure', 'kPa', '#facc15', Droplets],
     ['Fuel Used', 'fuel_consumption', 'L', '#22d3ee', Fuel],
 ];
 const THERMAL = [
@@ -44,7 +46,11 @@ const FIELD_ALIASES = {
     speed: ['speed', 'rpm', 'engine_rpm', 'RPM'],
     average_current: ['average_current', 'current', 'avg_current'],
     coolant_temp: ['coolant_temp', 'jacket_water_temp', 'coolant_temperature', 'CoolantTemp'],
-    oil_pressure: ['oil_pressure', 'engine_oil_pressure', 'OilPressure'],
+    // The CAT controller reports oil pressure in kPa, which is what is stored and shown.
+    oil_pressure: ['oil_pressure_kpa', 'oil_pressure', 'engine_oil_pressure', 'OilPressure'],
+    oil_temp: ['oil_temp', 'engine_oil_temp_c', 'OilTemperature'],
+    fuel_level: ['fuel_level', 'fuel_level_pct'],
+    battery_voltage: ['battery_voltage', 'battery_voltage_v'],
     fuel_consumption: ['fuel_consumption', 'total_fuel_consumption', 'fuel_used', 'TotalFuelCons'],
     bearing_1_temp: ['bearing_1_temp', 'bearing1_temp'],
     bearing_2_temp: ['bearing_2_temp', 'bearing2_temp'],
@@ -72,13 +78,9 @@ const format = (value) => {
 const rangeMax = (data, key) => number(data?.display_ranges?.[key]?.max);
 const fraction = (value, max) => (value !== null && max ? Math.min(Math.max(value / max, 0), 1) : null);
 
-function genState(data) {
-    const keys = Object.keys(data || {}).filter(k => !k.startsWith('_') && k !== 'display_ranges');
-    if (!keys.length) return { code: 'nodata', label: 'NO DATA', color: '#64748b' };
-    const onlineValue = read(data, 'online');
-    const running = onlineValue === true || String(onlineValue).toLowerCase() === 'running' || number(onlineValue) > 0 || number(read(data, 'active_power_in_use')) > 0;
-    return running ? { code: 'run', label: 'RUNNING', color: '#4ade80' } : { code: 'stop', label: 'STOPPED', color: '#94a3b8' };
-}
+// genState comes from powerPlant.js so this page, the Energy Dashboard and the Drilling Overview
+// single-line view all report the state the edge server decided, rather than three separate reads
+// of the same numbers.
 
 const pulse = {
     '@keyframes gsPulse': { '0%': { boxShadow: '0 0 0 0 rgba(74,222,128,.6)' }, '70%': { boxShadow: '0 0 0 7px rgba(74,222,128,0)' }, '100%': { boxShadow: '0 0 0 0 rgba(74,222,128,0)' } },
@@ -87,8 +89,8 @@ const pulse = {
 function StatusPill({ state, size = 'md' }) {
     return (
         <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, px: size === 'sm' ? 1 : 1.25, py: size === 'sm' ? 0.25 : 0.4, borderRadius: 99,
-            bgcolor: `${state.color}33`, border: `1px solid ${state.color}99`, boxShadow: state.code === 'run' ? `0 0 10px ${state.color}66` : 'none' }}>
-            <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: state.color, ...pulse, animation: state.code === 'run' ? 'gsPulse 1.8s infinite' : 'none' }} />
+            bgcolor: `${state.color}33`, border: `1px solid ${state.color}99`, boxShadow: isRunning(state) ? `0 0 10px ${state.color}66` : 'none' }}>
+            <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: state.color, ...pulse, animation: isRunning(state) ? 'gsPulse 1.8s infinite' : 'none' }} />
             <Typography sx={{ color: state.color, fontSize: size === 'sm' ? '0.62rem' : '0.7rem', fontWeight: 900, letterSpacing: 0.8 }}>{state.label}</Typography>
         </Box>
     );
@@ -96,8 +98,8 @@ function StatusPill({ state, size = 'md' }) {
 
 // Illustrated diesel genset (radiator + engine + alternator on a skid). Fan spins, exhaust puffs and LED blinks only while running.
 function GensetArt({ color, state, size = 150, uid }) {
-    const on = state.code === 'run';
-    const dim = state.code === 'nodata';
+    const on = isRunning(state);
+    const dim = state.code === 'unknown';
     const body = dim ? '#334155' : '#1e3a5f';
     const edge = dim ? '#475569' : color;
     const id = `ga-${uid}`;
@@ -166,10 +168,10 @@ function FleetCard({ gen, data, active, onClick }) {
     return (
         <Box role="button" tabIndex={0} onClick={onClick} onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && onClick()}
             sx={{ position: 'relative', cursor: 'pointer', borderRadius: 3.5, overflow: 'hidden', outline: 'none',
-                background: active ? `linear-gradient(160deg, ${gen.color}55 0%, ${gen.color}18 45%, rgba(15,23,42,0.97) 75%)` : state.code === 'run' ? `linear-gradient(160deg, ${gen.color}2e 0%, rgba(15,23,42,0.97) 60%)` : 'linear-gradient(160deg, rgba(51,65,85,0.5) 0%, rgba(15,23,42,0.97) 60%)',
-                border: `1px solid ${active ? gen.color : state.code === 'run' ? `${gen.color}88` : '#334155'}`, boxShadow: active ? `0 0 0 1px ${gen.color}, 0 0 28px ${gen.color}77, 0 14px 34px -10px ${gen.color}` : state.code === 'run' ? `0 0 18px ${gen.color}40` : '0 6px 18px -12px #000',
+                background: active ? `linear-gradient(160deg, ${gen.color}55 0%, ${gen.color}18 45%, rgba(15,23,42,0.97) 75%)` : isRunning(state) ? `linear-gradient(160deg, ${gen.color}2e 0%, rgba(15,23,42,0.97) 60%)` : 'linear-gradient(160deg, rgba(51,65,85,0.5) 0%, rgba(15,23,42,0.97) 60%)',
+                border: `1px solid ${active ? gen.color : isRunning(state) ? `${gen.color}88` : '#334155'}`, boxShadow: active ? `0 0 0 1px ${gen.color}, 0 0 28px ${gen.color}77, 0 14px 34px -10px ${gen.color}` : isRunning(state) ? `0 0 18px ${gen.color}40` : '0 6px 18px -12px #000',
                 transition: 'all .25s ease', '&:hover': { borderColor: gen.color, transform: 'translateY(-3px)', boxShadow: `0 14px 30px -14px ${gen.color}` }, '&:focus-visible': { borderColor: gen.color } }}>
-            <Box sx={{ height: 5, background: `linear-gradient(90deg, ${gen.color}, ${gen.color}55)`, boxShadow: state.code === 'run' ? `0 0 12px ${gen.color}` : 'none' }} />
+            <Box sx={{ height: 5, background: `linear-gradient(90deg, ${gen.color}, ${gen.color}55)`, boxShadow: isRunning(state) ? `0 0 12px ${gen.color}` : 'none' }} />
             <Box sx={{ px: 1.25, py: 1 }}>
                 <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
                     <Typography sx={{ color: '#f8fafc', fontWeight: 900, fontSize: '1rem', letterSpacing: 1 }}>{gen.title}</Typography>
@@ -180,7 +182,7 @@ function FleetCard({ gen, data, active, onClick }) {
                     <Box sx={{ flex: 1, minWidth: 0 }}>
                         <Typography sx={{ color: '#64748b', fontSize: '0.6rem', fontWeight: 900, letterSpacing: 1, textTransform: 'uppercase' }}>Active power</Typography>
                         <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.5 }}>
-                            <Typography sx={{ color: state.code === 'nodata' ? '#64748b' : gen.color, fontFamily: DIGI, fontSize: '1.45rem', fontWeight: 900, lineHeight: 1.05, textShadow: `0 0 18px ${gen.color}, 0 0 4px ${gen.color}aa` }}>{format(kw)}</Typography>
+                            <Typography sx={{ color: state.code === 'unknown' ? '#64748b' : gen.color, fontFamily: DIGI, fontSize: '1.45rem', fontWeight: 900, lineHeight: 1.05, textShadow: `0 0 18px ${gen.color}, 0 0 4px ${gen.color}aa` }}>{format(kw)}</Typography>
                             <Typography sx={{ color: '#94a3b8', fontWeight: 800, fontSize: '0.8rem' }}>kW</Typography>
                         </Box>
                         <Box sx={{ mt: 0.75, height: 6, borderRadius: 99, bgcolor: 'rgba(100,116,139,0.3)', overflow: 'hidden' }}>
@@ -192,7 +194,7 @@ function FleetCard({ gen, data, active, onClick }) {
                     <MiniRing label="Speed" unit="rpm" color="#38bdf8" value={number(read(data, 'speed'))} max={rangeMax(data, 'speed')} />
                     <MiniRing label="Amps" unit="A" color="#a78bfa" value={number(read(data, 'average_current'))} max={rangeMax(data, 'average_current')} />
                     <MiniRing label="Cool." unit="°C" color="#fb923c" value={number(read(data, 'coolant_temp'))} max={rangeMax(data, 'coolant_temp')} />
-                    <MiniRing label="Oil" unit="psi" color="#facc15" value={number(read(data, 'oil_pressure'))} max={rangeMax(data, 'oil_pressure')} />
+                    <MiniRing label="Oil" unit="kPa" color="#facc15" value={number(read(data, 'oil_pressure'))} max={rangeMax(data, 'oil_pressure')} />
                 </Box>
             </Box>
         </Box>
@@ -202,7 +204,7 @@ function FleetCard({ gen, data, active, onClick }) {
 function FleetCardSlim({ gen, data, active, onClick }) {
     const state = genState(data);
     const kw = number(read(data, 'active_power_in_use'));
-    const on = state.code === 'run';
+    const on = isRunning(state);
     return (
         <Box role="button" tabIndex={0} onClick={onClick} onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && onClick()} aria-pressed={active}
             sx={{ position: 'relative', cursor: 'pointer', borderRadius: 3, overflow: 'hidden', outline: 'none', px: 1.5, py: 0.9,
@@ -218,7 +220,7 @@ function FleetCardSlim({ gen, data, active, onClick }) {
                 <Box sx={{ minWidth: 0 }}>
                     <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 0.5 }}>
                         <Typography sx={{ color: '#64748b', fontSize: '0.58rem', fontWeight: 900, letterSpacing: 1, textTransform: 'uppercase', mr: 'auto' }}>Active power</Typography>
-                        <Typography sx={{ color: state.code === 'nodata' ? '#64748b' : gen.color, fontFamily: DIGI, fontSize: '1.5rem', fontWeight: 900, lineHeight: 1, textShadow: on ? `0 0 14px ${gen.color}` : 'none' }}>{format(kw)}</Typography>
+                        <Typography sx={{ color: state.code === 'unknown' ? '#64748b' : gen.color, fontFamily: DIGI, fontSize: '1.5rem', fontWeight: 900, lineHeight: 1, textShadow: on ? `0 0 14px ${gen.color}` : 'none' }}>{format(kw)}</Typography>
                         <Typography sx={{ color: '#94a3b8', fontWeight: 800, fontSize: '0.75rem' }}>kW</Typography>
                     </Box>
                     <Box sx={{ mt: 0.5, height: 5, borderRadius: 99, bgcolor: 'rgba(100,116,139,0.3)', overflow: 'hidden' }}>
@@ -230,7 +232,7 @@ function FleetCardSlim({ gen, data, active, onClick }) {
                 <MiniRing label="Speed" unit="rpm" color="#38bdf8" value={number(read(data, 'speed'))} max={rangeMax(data, 'speed')} />
                 <MiniRing label="Amps" unit="A" color="#a78bfa" value={number(read(data, 'average_current'))} max={rangeMax(data, 'average_current')} />
                 <MiniRing label="Cool." unit="°C" color="#fb923c" value={number(read(data, 'coolant_temp'))} max={rangeMax(data, 'coolant_temp')} />
-                <MiniRing label="Oil" unit="psi" color="#facc15" value={number(read(data, 'oil_pressure'))} max={rangeMax(data, 'oil_pressure')} />
+                <MiniRing label="Oil" unit="kPa" color="#facc15" value={number(read(data, 'oil_pressure'))} max={rangeMax(data, 'oil_pressure')} />
             </Box>
         </Box>
     );
@@ -246,7 +248,7 @@ function PowerFlow({ liveData, active, onSelect }) {
         const d = liveData?.[`gs${g.id.slice(-1)}`] || {};
         return { ...g, x: xs[i], d, st: genState(d), kw: number(read(d, 'active_power_in_use')) };
     });
-    const running = gens.filter(g => g.st.code === 'run');
+    const running = gens.filter(g => isRunning(g.st));
     const vals = gens.map(g => g.kw).filter(v => v !== null);
     const total = vals.length ? vals.reduce((a, b) => a + b, 0) : null;
     const busLive = running.length > 0;
@@ -267,7 +269,7 @@ function PowerFlow({ liveData, active, onSelect }) {
                 <text x="500" y="257" textAnchor="middle" fill="#94a3b8" fontSize="11" fontWeight="800" letterSpacing="1.5">RIG LOAD</text>
                 <text x="500" y="280" textAnchor="middle" fill="#f8fafc" fontSize="20" fontWeight="900" fontFamily={DIGI}>{total === null ? '--' : `${format(total)} kW`}</text>
                 {gens.map(g => {
-                    const on = g.st.code === 'run';
+                    const on = isRunning(g.st);
                     const sel = g.id === active;
                     return (
                         <g key={g.id} className="gsnode" onClick={() => onSelect(g.id)} role="button" tabIndex={0} onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && onSelect(g.id)}>
@@ -386,13 +388,64 @@ function ThermalRow({ label, value, max, color }) {
 const panelSx = { p: 1.75, borderRadius: 3, bgcolor: 'rgba(30,41,59,0.96)', border: '1px solid #334155' };
 const sectionTitle = { display: 'flex', alignItems: 'center', gap: 1, color: '#94a3b8', fontSize: '0.74rem', fontWeight: 900, letterSpacing: 0.9, textTransform: 'uppercase' };
 
+const STATE_ORDER = ['running_loaded', 'running_low_load', 'running_unloaded', 'stopped', 'unknown'];
+
+/** How long this generator has spent in each state, as counted on the edge server. */
+function RuntimeLedger({ color, entry, settings }) {
+    if (!entry) return null;
+    const totals = entry.totals || {};
+    const durations = totals.durations_s || {};
+    const observed = Number(totals.observed_s) || 0;
+    const energy = Number(totals.energy_kwh);
+    const fuel = entry.fuel || {};
+    return (
+        <Paper elevation={0} sx={{ ...panelSx, px: 1.75, py: 1, flexShrink: 0 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap' }}>
+                <Typography sx={sectionTitle}><Clock size={14} color={color} /> Time in each state (edge server)</Typography>
+                <Typography sx={{ color: '#64748b', fontSize: '0.6rem', fontWeight: 800 }}>
+                    {observed > 0 ? `counted over ${duration(observed)} of observation` : 'nothing counted yet'}
+                </Typography>
+            </Box>
+            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: 0.75, mt: 0.75 }}>
+                {STATE_ORDER.map((code) => (
+                    <Box key={code} sx={{ px: 0.75, py: 0.5, borderRadius: 1.5, border: `1px solid ${STATE_VIEW[code].color}55`, background: `${STATE_VIEW[code].color}14` }}>
+                        <Typography sx={{ color: STATE_VIEW[code].color, fontSize: '0.52rem', fontWeight: 900, letterSpacing: 0.4, textTransform: 'uppercase', lineHeight: 1.2 }}>{STATE_VIEW[code].short}</Typography>
+                        <Typography sx={{ color: '#e2e8f0', fontFamily: DIGI, fontWeight: 900, fontSize: '0.8rem', lineHeight: 1.3 }}>{duration(durations[code]) ?? '--'}</Typography>
+                    </Box>
+                ))}
+                <Box sx={{ px: 0.75, py: 0.5, borderRadius: 1.5, border: '1px solid #33415588', background: 'rgba(15,23,42,0.6)' }}>
+                    <Typography sx={{ color: '#94a3b8', fontSize: '0.52rem', fontWeight: 900, letterSpacing: 0.4, textTransform: 'uppercase', lineHeight: 1.2 }}>Energy</Typography>
+                    <Typography sx={{ color: '#e2e8f0', fontFamily: DIGI, fontWeight: 900, fontSize: '0.8rem', lineHeight: 1.3 }}>
+                        {Number.isFinite(energy) ? `${energy.toFixed(energy < 100 ? 2 : 0)} kWh` : '--'}
+                    </Typography>
+                </Box>
+            </Box>
+            <Box sx={{ mt: 0.75, display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
+                {settings && !settings.low_load_configured && (
+                    <Typography sx={{ color: '#fbbf24', fontSize: '0.62rem', fontWeight: 700 }}>
+                        Low-load band not reported: no low-load threshold has been entered for this rig.
+                    </Typography>
+                )}
+                {!fuel.available && fuel.reason && (
+                    <Typography sx={{ color: '#94a3b8', fontSize: '0.62rem', fontWeight: 700 }}>
+                        Fuel use and efficiency not shown: {fuel.reason}
+                    </Typography>
+                )}
+            </Box>
+        </Paper>
+    );
+}
+
+
 export default function GenSetHub() {
     const [searchParams, setSearchParams] = useSearchParams();
     const requested = searchParams.get('tab');
     const active = GENERATORS.some((generator) => generator.id === requested) ? requested : 'gs-1';
     const selected = GENERATORS.find((generator) => generator.id === active) || GENERATORS[0];
     const { data: liveData, connectionStatus } = useRealtimeData({ pollingInterval: 2000 });
+    const { generators: plantGenerators, settings: plantSettings } = usePowerPlant();
     const data = liveData?.[`gs${active.slice(-1)}`] || {};
+    const plantEntry = plantGenerators?.[`gs${active.slice(-1)}`] || null;
     const state = genState(data);
     const liveValues = useMemo(() => Object.entries(data).filter(([key]) => !key.startsWith('_') && key !== 'display_ranges').slice(0, 32), [data]);
     const edrChannels = useMemo(() => METRIC_KEYS.map((key) => `gs${active.slice(-1)}.${key}`), [active]);
@@ -410,7 +463,7 @@ export default function GenSetHub() {
         const sum = key => { const v = ds.map(d => number(read(d, key))).filter(x => x !== null); return { v: v.length ? v.reduce((a, b) => a + b, 0) : null, n: v.length }; };
         const kw = sum('active_power_in_use'), kvar = sum('react_power_in_use');
         const states = ds.map(genState);
-        return { kw: kw.v, kwN: kw.n, kvar: kvar.v, running: states.filter(x => x.code === 'run').length, noData: states.filter(x => x.code === 'nodata').length };
+        return { kw: kw.v, kwN: kw.n, kvar: kvar.v, running: states.filter(isRunning).length, noData: states.filter(x => x.code === 'unknown').length };
     }, [liveData]);
     const selectGenerator = (id) => setSearchParams({ tab: id }, { replace: true });
 
@@ -436,6 +489,11 @@ export default function GenSetHub() {
                             <Typography sx={{ color: '#f8fafc', fontSize: '1.7rem', fontWeight: 900, letterSpacing: 1, lineHeight: 1 }}>{selected.title}</Typography>
                             <StatusPill state={state} />
                             <Typography role="status" sx={{ color: plcOk ? '#4ade80' : '#94a3b8', fontSize: '0.7rem', fontWeight: 900, letterSpacing: 0.8 }}>{`PLC ${plcOk ? 'CONNECTED' : 'OFFLINE'}`}</Typography>
+                            {(plantEntry?.why || state.why) && (
+                                <Typography sx={{ color: '#94a3b8', fontSize: '0.64rem', fontWeight: 700, fontStyle: 'italic' }}>
+                                    {plantEntry?.why || state.why}
+                                </Typography>
+                            )}
                         </Box>
                         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
                             {[['Active Power', format(read(data, 'active_power_in_use')), 'kW', Zap, selected.color], ['Frequency', format(read(data, 'frequency')), 'Hz', Activity, selected.color],
@@ -448,6 +506,8 @@ export default function GenSetHub() {
                             ))}
                         </Box>
                     </Paper>
+
+                    <RuntimeLedger color={selected.color} entry={plantEntry} settings={plantSettings} />
 
                     {/* primary gauges */}
                     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, minmax(0, 1fr))' }, gap: 1.25, flexShrink: 0 }}>
