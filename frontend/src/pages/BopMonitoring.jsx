@@ -44,7 +44,7 @@ export function BopMonitoringView({ data, section, preview = null, opc }) {
         : timestamps.length ? new Date(Math.max(...timestamps)).toLocaleString() : 'No verified sample';
     return <div className="bop-review">
         <div className="bop-stat-row">{channels.map(([label, , color], i) => <div className="bop-stat" key={label} style={{ '--accent': color }}>
-            <Gauge size={21} aria-hidden="true"/><div><h3>{label}</h3><strong>{(opc?.pressures?.[['AnnularPressure','ManifoldPressure','AccumulatorPressure','BopTestPressure'][i]] ?? values[i]?.value)?.toLocaleString() ?? (i === 3 && preview ? '2,465' : '—')} <small>psi</small></strong></div>
+            <Gauge size={21} aria-hidden="true"/><div><h3>{label}</h3><strong>{(opc?.pressures?.[['AnnularPressure','ManifoldPressure','AccumulatorPressure','BopTestPressure'][i]] ?? values[i]?.value)?.toLocaleString() ?? (i === 3 && preview ? '2,465' : '--')} <small>psi</small></strong></div>
         </div>)}<div className="bop-stat" style={{ '--accent': preview || timestamps.length || opc?.status === 'Reporting' ? '#53d598' : '#94a3b8' }}><Activity size={21} aria-hidden="true"/><div>
             <h3>Sensor Status</h3><strong>{preview ? 'Demo data' : timestamps.length || opc?.status === 'Reporting' ? 'Reporting' : 'Unknown'}</strong><p>Last verified: {newest}</p>
             {opc && <p>OPC UA: {opc.status}</p>}

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Bell, RotateCcw, Save, X } from 'lucide-react';
 import { getModbusDevices } from '../api';
 import { PlcWriteNotice, plcErrorText, usePlcWriteStatus, writePlcFloat } from '../plcWrite';
+import { alarmLevel, alarmTone, statusText } from '../display';
 import { convertUnitValue, getUnitFamily, readDisplayUnitPreferences, saveDisplayUnitPreference } from './displayUnits';
 
 const STROKE_REGISTER_FALLBACKS = {
@@ -485,14 +486,8 @@ export function getParamConfig(paramKey) {
 export function getAlarmColorClass(value, paramKey, defaultColor = 'text-white') {
     if (localStorage.getItem('global_alarms_enabled') === 'false') return defaultColor;
 
-    const cfg = getParamConfig(paramKey);
-    if (!cfg) return defaultColor;
-    if (value >= cfg.highHigh && !['rap'].includes(paramKey)) return 'text-red-500';
-    if (value >= cfg.high && !['rap'].includes(paramKey)) return 'text-yellow-400';
-    if (['LELGasSS', 'LELGasBN', 'H2SGasSS', 'H2SGasBN', 'WOB'].includes(paramKey)) return defaultColor;
-    if (value !== 0 && value <= cfg.lowLow) return 'text-red-500';
-    if (value !== 0 && value <= cfg.low) return 'text-yellow-400';
-    return defaultColor;
+    const tone = alarmTone(alarmLevel(value, getParamConfig(paramKey), paramKey));
+    return tone ? statusText(tone) : defaultColor;
 }
 
 export default ParameterSettingsModal;

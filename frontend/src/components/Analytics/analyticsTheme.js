@@ -8,10 +8,10 @@ export const analyticsColors = {
     muted: '#9fb4c4',
     cyan: '#00bfff',
     blue: '#1689ff',
-    green: '#20e58b',
-    amber: '#ffb423',
+    green: '#34d399',
+    amber: '#fbbf24',
     orange: '#ff7a22',
-    red: '#ff4057',
+    red: '#f87171',
     purple: '#9d6cff',
     unknown: '#718398',
 };

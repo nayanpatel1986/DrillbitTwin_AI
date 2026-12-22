@@ -66,18 +66,18 @@ export function OvBody({ data: raw, error, onJump }) {
     const D = data.definitions || {};
     const win = `${fmtTime(data.start, true)} – ${fmtTime(data.stop, true)}`;
     const openStrip = p => setEv({ title: `${p.label} — evidence`, method: D.strip, rows: [['Value', isNum(p.value) ? `${fmt(p.value, 2)} ${p.unit}` : 'no valid sample'], ['Sample time', fmtTime(p.t, true)],
-        ['Age', isNum(p.age_s) ? fmtDur(p.age_s) : '—'], ['Status', p.status], ['Note', p.note || '—'], ['Window', win], ['Source', data.simulated ? 'Simulated signal (demo)' : 'Historian (PLC tag via collector)']] });
+        ['Age', isNum(p.age_s) ? fmtDur(p.age_s) : '--'], ['Status', p.status], ['Note', p.note || '--'], ['Window', win], ['Source', data.simulated ? 'Simulated signal (demo)' : 'Historian (PLC tag via collector)']] });
     const openInd = r => setEv({ title: `${r.label} — how it is calculated`, method: r.basis, rows: [['Shown', isNum(r.value) ? `${fmt(r.value, 0)} ${r.unit || ''}` : r.text || 'n/a'], ['Judgement', r.tone],
-        ['Why not available / note', r.reason || '—'], ['Window', win], ['Index rule', data.index.basis]] });
-    const openState = () => setEv({ title: 'Current rig state — evidence', method: 'Operation classifier on the latest samples (bit/hole depth, WOB, RPM, flow, SPP, slips, hook load) with hysteresis and minimum state duration (Configure › Thresholds › State detection).',
-        rows: [['State', st.label], ['Since', fmtTime(st.since, true)], ['Time in state', hms(st.time_in_state_s)], ['Consistency (last 2 min)', isNum(st.confidence_pct) ? `${fmt(st.confidence_pct, 0)}%` : '—'],
-            ['Evidence', st.evidence || '—'], ['Latest sample', fmtTime(st.t, true)], ['Stale', st.stale ? 'yes' : 'no'], ['Stand', isNum(st.stand_s) ? `${hms(st.stand_s)} · ${fmt(st.stand_m, 1)} m` : st.stand_reason || '—']] });
+        ['Why not available / note', r.reason || '--'], ['Window', win], ['Index rule', data.index.basis]] });
+    const openState = () => setEv({ title: 'Current rig state — evidence', method: 'Operation classifier on the latest samples (bit/hole depth, WOB, RPM, flow, SPP, slips, hook load) with hysteresis and minimum state duration (Configure › Detection rules › State detection).',
+        rows: [['State', st.label], ['Since', fmtTime(st.since, true)], ['Time in state', hms(st.time_in_state_s)], ['Consistency (last 2 min)', isNum(st.confidence_pct) ? `${fmt(st.confidence_pct, 0)}%` : '--'],
+            ['Evidence', st.evidence || '--'], ['Latest sample', fmtTime(st.t, true)], ['Stale', st.stale ? 'yes' : 'no'], ['Stand', isNum(st.stand_s) ? `${hms(st.stand_s)} · ${fmt(st.stand_m, 1)} m` : st.stand_reason || '--']] });
     const openAdv = () => setEv({ title: 'Advisories — evidence', method: 'Rule-based from measured indicators and approved limits. Advisories never change set points or send commands to the rig.',
         rows: data.advisory.flatMap(a => [[a.title, a.evidence], ['→ advisory', a.advisory]]) });
     const openEvents = () => setEv({ title: 'Analytics events in the period', method: 'Anomalies: robust z-score against the same-operation baseline. Volume: surface pit-volume changes (indicator — verify). Data: gaps and depth resets.',
         rows: data.events.map(e => [`${fmtTime(e.t, true)} · ${e.title}`, `${e.status} — ${e.evidence}`]) });
     const openRibbon = (l, v, un, t) => setEv({ title: `${l} — ${s.label}`, method: { 'Meters Drilled': D.meters, 'Avg ROP': D.avg_rop, 'On-bottom ROP': D.on_bottom_rop }[l] || t,
-        rows: [['Value', v != null ? `${v} ${un}` : 'n/a'], ['Basis / reason', t], ['Window', win], ['Covered time', isNum(s.covered_s) ? fmtDur(s.covered_s) : '—'],
+        rows: [['Value', v != null ? `${v} ${un}` : 'n/a'], ['Basis / reason', t], ['Window', win], ['Covered time', isNum(s.covered_s) ? fmtDur(s.covered_s) : '--'],
             ['Connection target', isNum(s.connection_target_min) ? `${fmt(s.connection_target_min, 1)} min` : 'not set'],
             ...Object.entries(s.benchmark_sources || {}).map(([k, src]) => [`Benchmark ${k.replace(/_/g, ' ')}`, src]),
             ['Depth resets / rejected steps', `${s.resets ?? 0} / ${s.rejected ?? 0}`]] });

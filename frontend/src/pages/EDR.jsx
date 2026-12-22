@@ -3520,7 +3520,7 @@ const EDR_HISTORY_VALUE_ALIASES = {
 
 const fmtValue = (value, precision) => {
     // no value (PLC disconnected, stale, not received) -> "—", never a made-up 0.0
-    if (value == null || value === '' || !Number.isFinite(Number(value))) return '—';
+    if (value == null || value === '' || !Number.isFinite(Number(value))) return '--';
     return numericOrZero(value).toFixed(precision);
 
 };
@@ -5294,7 +5294,7 @@ function StripVariables({ strip, latest, compact, surface, border, subText }) {
 
             {enabledPens.length === 0 ? (
 
-                <Typography sx={{ color: subText, fontSize: '0.7rem', textAlign: 'center', alignSelf: 'center' }}>—</Typography>
+                <Typography sx={{ color: subText, fontSize: '0.7rem', textAlign: 'center', alignSelf: 'center' }}>--</Typography>
 
             ) : enabledPens.map((pen, i) => {
 

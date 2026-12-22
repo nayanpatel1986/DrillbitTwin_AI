@@ -2,9 +2,9 @@
 // (GenSetHub.jsx): live values only, "--" when a generator sends nothing, running = engine state or active power > 0.
 export const GENERATORS = [
     { id: 'gs1', title: 'GS-1', color: '#38bdf8' },
-    { id: 'gs2', title: 'GS-2', color: '#22c55e' },
-    { id: 'gs3', title: 'GS-3', color: '#a3e635' },
-    { id: 'gs4', title: 'GS-4', color: '#f59e0b' },
+    { id: 'gs2', title: 'GS-2', color: '#818cf8' },
+    { id: 'gs3', title: 'GS-3', color: '#2dd4bf' },
+    { id: 'gs4', title: 'GS-4', color: '#c084fc' },
 ];
 const ALIASES = {
     active_power_in_use: ['active_power_in_use', 'active_power', 'kw_output', 'kWOutput', 'power'],
@@ -17,7 +17,7 @@ const ALIASES = {
 // The five states the server distinguishes. The server decides which one holds; nothing here
 // recalculates it, so every page shows the same state for the same generator at the same moment.
 export const STATE_VIEW = {
-    running_loaded: { label: 'RUNNING - ON LOAD', short: 'ON LOAD', color: '#4ade80' },
+    running_loaded: { label: 'RUNNING - ON LOAD', short: 'ON LOAD', color: '#34d399' },
     running_low_load: { label: 'RUNNING - LOW LOAD', short: 'LOW LOAD', color: '#fbbf24' },
     running_unloaded: { label: 'RUNNING - NO LOAD', short: 'NO LOAD', color: '#38bdf8' },
     stopped: { label: 'STOPPED', short: 'STOPPED', color: '#94a3b8' },
@@ -40,7 +40,7 @@ export function genState(d) {
     const on = read(d, 'online');
     const running = on === true || String(on).toLowerCase() === 'running' || number(on) > 0 || number(read(d, 'active_power_in_use')) > 0;
     return running
-        ? { code: 'running_loaded', label: 'RUNNING', short: 'RUNNING', color: '#4ade80' }
+        ? { code: 'running_loaded', label: 'RUNNING', short: 'RUNNING', color: '#34d399' }
         : { code: 'stopped', label: 'STOPPED', short: 'STOPPED', color: '#94a3b8' };
 }
 

@@ -569,7 +569,7 @@ def build(rows: List[Dict[str, Any]], ops: List[str], analysis: Dict[str, Any], 
             "utilization": {"pct": W["utilization_pct"], "basis": "(covered − NPT − stationary/unclassified) / covered"},
             "crew": {"pct": None, "reason": "Needs approved crew task benchmarks."},
         },
-        "ilt_reason": None if (target_c_s or rate_t or cfg.get("trip_rate_target_in_mph") or cfg.get("trip_rate_target_out_mph")) else "ILT needs an approved connection target and/or trip rate target (Configure › Thresholds).",
+        "ilt_reason": None if (target_c_s or rate_t or cfg.get("trip_rate_target_in_mph") or cfg.get("trip_rate_target_out_mph")) else "ILT needs an approved connection target and/or trip rate target (Configure › Targets & limits).",
         "definitions": {
             "time_base": "Each second is assigned once: recorded NPT > ILT (excess above benchmark) > sensor activity; gaps without data are 'No data'.",
             "covered": "Covered time = window − no data. Percentages of time use covered time.",

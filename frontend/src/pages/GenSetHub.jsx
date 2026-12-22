@@ -5,36 +5,40 @@ import { useSearchParams } from 'react-router-dom';
 import { useRealtimeData } from '../hooks/useRealtimeData';
 import { usePowerPlant, duration } from '../hooks/usePowerPlant';
 import { genState, isRunning, STATE_VIEW } from './powerPlant';
+import { STATUS_HEX } from '../display';
 import PowerPackTrends from '../components/PowerPackTrends';
 
 const GENERATORS = [
     { id: 'gs-1', title: 'GS-1', color: '#38bdf8' },
-    { id: 'gs-2', title: 'GS-2', color: '#22c55e' },
-    { id: 'gs-3', title: 'GS-3', color: '#a3e635' },
-    { id: 'gs-4', title: 'GS-4', color: '#f59e0b' },
+    { id: 'gs-2', title: 'GS-2', color: '#818cf8' },
+    { id: 'gs-3', title: 'GS-3', color: '#2dd4bf' },
+    { id: 'gs-4', title: 'GS-4', color: '#c084fc' },
 ];
+
+// All readings share one accent, so colour is left free for status and alarms.
+const READING = STATUS_HEX.info;
 
 // [label, key, unit, colour]
 const GAUGES = [
-    ['Active Power', 'active_power_in_use', 'kW', '#4ade80'],
-    ['Engine Speed', 'speed', 'rpm', '#38bdf8'],
-    ['Average Current', 'average_current', 'A', '#a78bfa'],
+    ['Active Power', 'active_power_in_use', 'kW', READING],
+    ['Engine Speed', 'speed', 'rpm', READING],
+    ['Average Current', 'average_current', 'A', READING],
 ];
 const ELECTRICAL = [
-    ['Reactive Power', 'react_power_in_use', 'kVAR', '#fbbf24', Zap],
-    ['Frequency', 'frequency', 'Hz', '#34d399', Activity],
-    ['Voltage L-L', 'voltage', 'V', '#f472b6', PlugZap],
-    ['Power Factor', 'power_factor', '', '#818cf8', Cpu],
-    ['Oil Pressure', 'oil_pressure', 'kPa', '#facc15', Droplets],
-    ['Fuel Used', 'fuel_consumption', 'L', '#22d3ee', Fuel],
+    ['Reactive Power', 'react_power_in_use', 'kVAR', READING, Zap],
+    ['Frequency', 'frequency', 'Hz', READING, Activity],
+    ['Voltage L-L', 'voltage', 'V', READING, PlugZap],
+    ['Power Factor', 'power_factor', '', READING, Cpu],
+    ['Oil Pressure', 'oil_pressure', 'kPa', READING, Droplets],
+    ['Fuel Used', 'fuel_consumption', 'L', READING, Fuel],
 ];
 const THERMAL = [
-    ['Coolant', 'coolant_temp', '#fb923c'],
-    ['Bearing 1', 'bearing_1_temp', '#fb7185'],
-    ['Bearing 2', 'bearing_2_temp', '#fb7185'],
-    ['Winding 1', 'winding_1_temp', '#f97316'],
-    ['Winding 2', 'winding_2_temp', '#f97316'],
-    ['Winding 3', 'winding_3_temp', '#f97316'],
+    ['Coolant', 'coolant_temp', READING],
+    ['Bearing 1', 'bearing_1_temp', READING],
+    ['Bearing 2', 'bearing_2_temp', READING],
+    ['Winding 1', 'winding_1_temp', READING],
+    ['Winding 2', 'winding_2_temp', READING],
+    ['Winding 3', 'winding_3_temp', READING],
 ];
 const METRIC_KEYS = [...GAUGES, ...ELECTRICAL].map(m => m[1]).concat(THERMAL.map(m => m[1]));
 
@@ -104,7 +108,7 @@ function GensetArt({ color, state, size = 150, uid }) {
     const edge = dim ? '#475569' : color;
     const id = `ga-${uid}`;
     return (
-        <svg viewBox="0 0 200 120" width={size} style={{ display: 'block', overflow: 'visible', opacity: state.code === 'stop' ? 0.7 : 1, filter: state.code === 'stop' ? 'saturate(0.55)' : 'none' }} aria-hidden="true">
+        <svg viewBox="0 0 200 120" width={size} style={{ display: 'block', overflow: 'visible', opacity: state.code === 'stopped' ? 0.7 : 1, filter: state.code === 'stopped' ? 'saturate(0.55)' : 'none' }} aria-hidden="true">
             <defs>
                 <linearGradient id={`${id}-alt`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={dim ? '#475569' : color} stopOpacity="0.95" /><stop offset="100%" stopColor={dim ? '#1e293b' : color} stopOpacity="0.35" /></linearGradient>
                 <linearGradient id={`${id}-eng`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#334155" /><stop offset="100%" stopColor="#0f172a" /></linearGradient>
@@ -193,8 +197,8 @@ function FleetCard({ gen, data, active, onClick }) {
                 <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 0.5, mt: 0.75, pt: 0.75, borderTop: '1px solid #1e293b' }}>
                     <MiniRing label="Speed" unit="rpm" color="#38bdf8" value={number(read(data, 'speed'))} max={rangeMax(data, 'speed')} />
                     <MiniRing label="Amps" unit="A" color="#a78bfa" value={number(read(data, 'average_current'))} max={rangeMax(data, 'average_current')} />
-                    <MiniRing label="Cool." unit="°C" color="#fb923c" value={number(read(data, 'coolant_temp'))} max={rangeMax(data, 'coolant_temp')} />
-                    <MiniRing label="Oil" unit="kPa" color="#facc15" value={number(read(data, 'oil_pressure'))} max={rangeMax(data, 'oil_pressure')} />
+                    <MiniRing label="Cool." unit="°C" color={READING} value={number(read(data, 'coolant_temp'))} max={rangeMax(data, 'coolant_temp')} />
+                    <MiniRing label="Oil" unit="kPa" color={READING} value={number(read(data, 'oil_pressure'))} max={rangeMax(data, 'oil_pressure')} />
                 </Box>
             </Box>
         </Box>
@@ -231,8 +235,8 @@ function FleetCardSlim({ gen, data, active, onClick }) {
             <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 0.5, mt: 0.7, pt: 0.6, borderTop: '1px solid #1e293b' }}>
                 <MiniRing label="Speed" unit="rpm" color="#38bdf8" value={number(read(data, 'speed'))} max={rangeMax(data, 'speed')} />
                 <MiniRing label="Amps" unit="A" color="#a78bfa" value={number(read(data, 'average_current'))} max={rangeMax(data, 'average_current')} />
-                <MiniRing label="Cool." unit="°C" color="#fb923c" value={number(read(data, 'coolant_temp'))} max={rangeMax(data, 'coolant_temp')} />
-                <MiniRing label="Oil" unit="kPa" color="#facc15" value={number(read(data, 'oil_pressure'))} max={rangeMax(data, 'oil_pressure')} />
+                <MiniRing label="Cool." unit="°C" color={READING} value={number(read(data, 'coolant_temp'))} max={rangeMax(data, 'coolant_temp')} />
+                <MiniRing label="Oil" unit="kPa" color={READING} value={number(read(data, 'oil_pressure'))} max={rangeMax(data, 'oil_pressure')} />
             </Box>
         </Box>
     );
@@ -481,7 +485,7 @@ export default function GenSetHub() {
                             <Box sx={{ width: 6, alignSelf: 'stretch', borderRadius: 3, bgcolor: selected.color, boxShadow: `0 0 12px ${selected.color}` }} />
                             <Typography sx={{ color: '#f8fafc', fontSize: '1.7rem', fontWeight: 900, letterSpacing: 1, lineHeight: 1 }}>{selected.title}</Typography>
                             <StatusPill state={state} />
-                            <Typography role="status" sx={{ color: plcOk ? '#4ade80' : '#94a3b8', fontSize: '0.7rem', fontWeight: 900, letterSpacing: 0.8 }}>{`PLC ${plcOk ? 'CONNECTED' : 'OFFLINE'}`}</Typography>
+                            <Typography role="status" sx={{ color: plcOk ? STATUS_HEX.ok : STATUS_HEX.off, fontSize: '0.7rem', fontWeight: 900, letterSpacing: 0.8 }}>{`PLC ${plcOk ? 'CONNECTED' : 'OFFLINE'}`}</Typography>
                             {(plantEntry?.why || state.why) && (
                                 <Typography sx={{ color: '#94a3b8', fontSize: '0.69rem', fontWeight: 700, fontStyle: 'italic' }}>
                                     {plantEntry?.why || state.why}
@@ -513,7 +517,7 @@ export default function GenSetHub() {
                             {ELECTRICAL.map(([label, key, unit, color, Icon]) => <Tile key={key} compact label={label} unit={unit} color={color} Icon={Icon} value={number(read(data, key))} />)}
                         </Box>
                         <Paper elevation={0} sx={{ ...panelSx, p: 1.5, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-                            <Typography sx={sectionTitle}><Thermometer size={16} color="#fb923c" /> Temperatures</Typography>
+                            <Typography sx={sectionTitle}><Thermometer size={16} color={READING} /> Temperatures</Typography>
                             <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-start', gap: 0.75, mt: 1.5 }}>
                                 {THERMAL.filter(([, key]) => number(read(data, key)) !== null).map(([label, key, color]) => <ThermalRow key={key} label={label} color={color} value={number(read(data, key))} max={rangeMax(data, key)} />)}
                             </Box>

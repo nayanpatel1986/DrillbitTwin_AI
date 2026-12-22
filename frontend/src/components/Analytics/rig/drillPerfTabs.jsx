@@ -45,7 +45,7 @@ function StatusDot({ s }) {
     const [tone, col] = LV[s] || ['muted', '#7b8ea5'];
     return <span className={`dp-st tx-${tone}`}><i style={{ background: col }} />{s}</span>;
 }
-const rangeTxt = (r, f = 1, d = 0) => (!r || (r.min == null && r.max == null) ? '—' : r.min != null && r.max != null ? `${fmt(mul(r.min, f), d)} – ${fmt(mul(r.max, f), d)}`
+const rangeTxt = (r, f = 1, d = 0) => (!r || (r.min == null && r.max == null) ? '--' : r.min != null && r.max != null ? `${fmt(mul(r.min, f), d)} – ${fmt(mul(r.max, f), d)}`
     : r.min != null ? `≥ ${fmt(mul(r.min, f), d)}` : `≤ ${fmt(mul(r.max, f), d)}`);
 
 // Time chart. Lines in different units get a panel each over the same time axis: two scales on one plot make lines cross that have nothing to do with each other.
@@ -138,7 +138,7 @@ function BitMini({ data, u, domain }) {
         <div className="dp-bitcards">
             {[[Ruler, C.cyan, 'Bit Depth', fmt(bitDepth, 0), 'm'], [Clock, C.blue, 'On-bottom Hours', fmt(st.on_bottom_h, 1), 'hr'],
                 [Database, C.green, 'Bit Wear', run.wear != null ? fmt(run.wear, 0) : run.in_hole ? 'in hole' : 'no grade', run.wear != null ? '%' : ''],
-                [Cog, C.green, 'IADC Code', run.iadc.code || '—', run.iadc.valid === false ? '⚠' : '']].map(([I, col, l, v, un]) => <div key={l} title={l === 'IADC Code' ? (run.iadc.reason || 'Valid for the recorded bit type') : l === 'Bit Wear' ? 'From the IADC dull grade recorded at pull-out' : undefined}>
+                [Cog, C.green, 'IADC Code', run.iadc.code || '--', run.iadc.valid === false ? '⚠' : '']].map(([I, col, l, v, un]) => <div key={l} title={l === 'IADC Code' ? (run.iadc.reason || 'Valid for the recorded bit type') : l === 'Bit Wear' ? 'From the IADC dull grade recorded at pull-out' : undefined}>
                 <I style={{ color: col }} /><span>{l}<b>{v}{un && <small> {un}</small>}</b></span></div>)}
         </div>
         <div className="dp-bittrend"><h4>Bit Performance Trend <small>(current run, on-bottom)</small></h4>
@@ -300,7 +300,7 @@ function Optim({ data, u, domain, span, series, fs }) {
                         <div className="dp-cost">{[[Timer, 'Drilling Time', isNum(hs) ? `${fmt(hs, 1)} h` : '--', pct, `now ${fmt(hc, 1)} h`],
                             [Fuel, 'Fuel', isNum(cost.fuel_l_per_day) && isNum(hs) ? `${fmt((hs / 24) * cost.fuel_l_per_day / 1000, 1)} m³` : 'not configured', isNum(cost.fuel_l_per_day) ? pct : null, isNum(cost.fuel_l_per_day) && isNum(hc) ? `now ${fmt((hc / 24) * cost.fuel_l_per_day / 1000, 1)} m³` : 'set fuel/day'],
                             [Zap, 'Operating Cost', isNum(cost.cost_per_day) && isNum(hs) ? money((hs / 24) * cost.cost_per_day) : 'not configured', isNum(cost.cost_per_day) ? pct : null, isNum(cost.cost_per_day) && isNum(hc) ? `now ${money((hc / 24) * cost.cost_per_day)}` : 'set cost/day']].map(([I, l, v, p, sub]) =>
-                            <div key={l}><span>{l}</span><I /><b className={isNum(p) ? (p <= 0 ? 'tx-ok' : 'tx-bad') : 'tx-muted'}>{isNum(p) ? `${p > 0 ? '+' : ''}${fmt(p, 0)}%` : '—'}</b><em>{v}</em><small>{sub}</small></div>)}</div>
+                            <div key={l}><span>{l}</span><I /><b className={isNum(p) ? (p <= 0 ? 'tx-ok' : 'tx-bad') : 'tx-muted'}>{isNum(p) ? `${p > 0 ? '+' : ''}${fmt(p, 0)}%` : '--'}</b><em>{v}</em><small>{sub}</small></div>)}</div>
                         <p className="ds-note" title={cost.assumptions.join('\n')}>Assumes constant ROP ({fmt(curRop, 1)} → {fmt(scenRop, 1)} m/hr) over {fmt(cost.remaining_m, 0)} m, on-bottom time only; cost/fuel ∝ days. Hover for all assumptions.</p>
                     </>}
             </Panel>
@@ -386,7 +386,7 @@ function BitPage({ data, u, fs }) {
                     : <NA>No comparable runs (same bit size and type over this interval){b.comparison.length ? `: ${b.comparison.map(x => `${x.label} – ${x.reason}`).join('; ')}` : ''}.</NA>}
             </Panel>
             <Panel title="Bit Event Log">
-                <Table cls="ds-table-tight" head={['Date & Time', 'Depth (m)', 'Event', 'Remarks']} rows={b.events.map(e => [e.t ? fmtTime(e.t, true) : '—', fmt(e.md, 0), e.event, e.remarks])} empty="No bit events." />
+                <Table cls="ds-table-tight" head={['Date & Time', 'Depth (m)', 'Event', 'Remarks']} rows={b.events.map(e => [e.t ? fmtTime(e.t, true) : '--', fmt(e.md, 0), e.event, e.remarks])} empty="No bit events." />
             </Panel>
             <Panel title="Bit Health Status">
                 <div className="dp-health">
@@ -447,9 +447,9 @@ function Dysf({ data, u, fs }) {
             </Panel>
             <Panel title="2. Real-time Dysfunction Status" sub="(median of last 10 windows)">
                 <table className="ds-table dp-dstat"><thead><tr><th>Parameter</th><th>Current</th><th>Watch / Alert</th><th>Status</th></tr></thead><tbody>
-                    {d.table.map(x => <tr key={x.key} title={x.reason || d.definitions[x.key] || ''}><td>{x.label}</td><td>{isNum(x.current) ? `${fmt(x.current, x.unit === '%' ? 1 : 2)}${x.unit ? ` ${x.unit}` : ''}` : '—'}</td>
-                        <td>{x.watch != null || x.alert != null ? `${x.watch ?? '—'} / ${x.alert ?? '—'}` : '—'}</td><td><StatusDot s={x.status} /></td></tr>)}
-                    <tr title={d.score_method}><td><b>Dysfunction Risk</b></td><td>{isNum(d.score) ? `${fmt(d.score, 0)}/100` : '—'}</td><td>indicator</td><td><StatusDot s={d.band ? { Low: 'Normal', Elevated: 'Watch', High: 'Alert' }[d.band] : 'Unknown'} /></td></tr>
+                    {d.table.map(x => <tr key={x.key} title={x.reason || d.definitions[x.key] || ''}><td>{x.label}</td><td>{isNum(x.current) ? `${fmt(x.current, x.unit === '%' ? 1 : 2)}${x.unit ? ` ${x.unit}` : ''}` : '--'}</td>
+                        <td>{x.watch != null || x.alert != null ? `${x.watch ?? '--'} / ${x.alert ?? '--'}` : '--'}</td><td><StatusDot s={x.status} /></td></tr>)}
+                    <tr title={d.score_method}><td><b>Dysfunction Risk</b></td><td>{isNum(d.score) ? `${fmt(d.score, 0)}/100` : '--'}</td><td>indicator</td><td><StatusDot s={d.band ? { Low: 'Normal', Elevated: 'Watch', High: 'Alert' }[d.band] : 'Unknown'} /></td></tr>
                 </tbody></table>
             </Panel>
         </div>

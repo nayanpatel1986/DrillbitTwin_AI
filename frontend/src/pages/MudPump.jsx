@@ -56,7 +56,7 @@ function LimitGauge({ label, reading, unit, tone = 'none', min, max, target, per
     const low = percent ? 0 : n(min) ?? (n(max) != null ? 0 : null), high = percent ? 100 : n(max), now = n(reading);
     const ranged = low != null && high != null && high > low;
     const fill = ranged && now != null ? Math.max(0, Math.min(100, ((now - low) / (high - low)) * 100)) : 0;
-    const colour = tone === 'alarm' ? '#fb7185' : '#38bdf8';
+    const colour = tone === 'alarm' ? '#f87171' : '#38bdf8';
     return <div className="mp-gauge"><h3>{label}</h3>
         <svg viewBox="0 0 180 96" role="img" aria-label={`${label}: ${now == null ? 'no reading' : `${value(now)} ${unit}`}`}>
             <path d="M20 88 A70 70 0 0 1 160 88" fill="none" stroke="#1d3c54" strokeWidth="10" strokeDasharray={ranged ? undefined : '3 5'} />

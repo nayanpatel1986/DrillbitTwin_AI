@@ -12,7 +12,7 @@ const read = (row, ...keys) => {
     return null;
 };
 const input = value => value != null && String(value).trim() !== '' && Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : null;
-const fmt = value => Number.isFinite(value) ? value.toLocaleString('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '—';
+const fmt = value => Number.isFinite(value) ? value.toLocaleString('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '--';
 const stamp = value => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const chartTooltip = { backgroundColor: '#17263a', borderColor: '#496886', color: '#f1f6ff' };
 const axis = { stroke: '#9fb4cc', tick: { fontSize: 11 } };

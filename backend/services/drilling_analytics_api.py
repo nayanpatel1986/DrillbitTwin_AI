@@ -542,7 +542,7 @@ def _config_for(db: Session, mode: Dict[str, Any], rig_ref: str, at: float, with
 
 def _with_rig_equipment(db: Session, mode: Dict[str, Any], cfg: Dict[str, Any], at: float, well_ref: Optional[str] = None) -> Dict[str, Any]:
     """Rig equipment record (Records › Rig, pumps & surface lines) feeds the calculations:
-    block weight (torque & drag / hook-load model) when Thresholds has none, and equipment ratings that are shown
+    block weight (torque & drag / hook-load model) when Ratings & sensors has none, and equipment ratings that are shown
     beside approved limits. A rating is never treated as an approved operating limit."""
     try:
         well_ref = well_ref or _default_well_ref(db, mode)     # the selected well (falls back to the default well)
@@ -1850,7 +1850,7 @@ def _programme_at(db: Session, mode: Dict[str, Any], well_ref: Optional[str], at
 
 def _with_benchmarks(db: Session, mode: Dict[str, Any], well_ref: Optional[str], cfg: Dict[str, Any], b: float, programme=None) -> Dict[str, Any]:
     """Apply approved, effective benchmark records (Records › Benchmarks) to the rig-performance targets.
-    Records without approval are ignored; Thresholds targets are kept when no benchmark exists."""
+    Records without approval are ignored; Targets & limits values are kept when no benchmark exists."""
     if not well_ref:
         return cfg
     recs = _entries(db, mode, well_ref, 0, b, ["benchmark", "casing"])
@@ -2313,21 +2313,21 @@ FEATURES = [
     # page, feature, required, optional, method, exclusions, manual inputs
     ("Overview", "Current operation & time breakdown", ["depth", "bit_depth"], ["wob", "rpm", "spm", "flow_in", "spp"],
      "Bit distance to bottom with hysteresis; WOB+pumps=drilling; RPM splits rotary/slide; bit speed for moving.", "Data gaps, unknown inputs, states shorter than the minimum duration.",
-     ["State thresholds (Configure > Thresholds, per rig, when the rig or sensors change)"]),
+     ["State thresholds (Configure › Detection rules, per rig, when the rig or sensors change)"]),
     ("Overview / Performance", "Drilled footage", ["depth"], [], "Sum of validated hole-depth increases.",
-     "Depth resets, steps faster than the ROP limit, steps across gaps.", ["Depth reset / max ROP limits (Thresholds)"]),
+     "Depth resets, steps faster than the ROP limit, steps across gaps.", ["Depth reset / max ROP limits (Detection rules)"]),
     ("Performance", "On-bottom ROP", ["depth", "bit_depth", "wob"], ["spm", "flow_in", "spp", "rpm"], "Footage in drilling states / drilling time.",
      "Connections, trips, reaming, gaps, resets.", []),
     ("Performance", "Instantaneous ROP", ["rop"], [], "DAQ ROP tag during drilling samples only.", "Non-drilling samples.", []),
     ("Performance", "MSE", ["wob", "rpm", "torque", "depth", "bit_depth"], [], "Teale MSE per depth interval.",
-     "Disabled until torque units and bit size are verified.", ["Torque unit (Thresholds > MSE)", "Bit size (Records > Bit/BHA, at each bit change)"]),
+     "Disabled until torque units and bit size are verified.", ["Torque unit (Ratings & sensors)", "Bit size (Records > Bit/BHA, at each bit change)"]),
     ("Operations", "Connections", ["depth", "bit_depth", "wob"], ["slips", "hookload", "spm"], "Off-bottom interval between drilling periods within limits.",
-     "Intervals with gaps or unknown states; trips.", ["Connection target (Thresholds, approved value)", "Slips codes or hook-load threshold for phases"]),
+     "Intervals with gaps or unknown states; trips.", ["Connection target (Targets & limits, approved value)", "Slips codes or hook-load threshold for phases"]),
     ("Operations", "Trip in / trip out", ["depth", "bit_depth"], ["hookload", "block", "slips"], "Off-bottom episodes beyond the trip distance; split at shallowest bit depth.",
-     "Long stationary periods, gaps.", ["Stand length, trip distance (Thresholds)"]),
+     "Long stationary periods, gaps.", ["Stand length (Ratings & sensors), trip distance (Detection rules)"]),
     ("Mud & hydraulics", "Active volume & indicators", ["tank1", "tank2"], ["tank3", "trip_tank", "flow_in", "flow_out_pct"],
      "Sum of selected active tanks; change over window; transfer/sensor checks.", "Gaps; not a kick/loss diagnosis.",
-     ["Active tank selection (Thresholds > Mud)", "Tank transfer annotations (Records > Events, when they occur)"]),
+     ["Active tank selection (Targets & limits)", "Tank transfer annotations (Records > Events, when they occur)"]),
     ("Mud & hydraulics", "Flow / pressure / pumps", [], ["flow_in", "flow_out_pct", "spp", "spm1", "spm2", "spm"], "Trends on separate axes.",
      "Flow in (volumetric) and flow out (%) are never subtracted.", []),
     ("Wellbore", "Planned vs actual by section", ["depth", "bit_depth"], ["wob", "rpm", "spp", "flow_in"], "Drilled-interval statistics per programme section (MD).",
@@ -2559,7 +2559,7 @@ def evidence_report(range: str = "-24h", start: str = "", stop: str = "", baseli
     if cur["connections"]["excess_s"] is not None:
         opps.append({"area": "Connections", "excess_s": cur["connections"]["excess_s"],
                      "assumption": f"time above the approved target of {cfg['connection_target_min']:g} min, summed over {cur['connections']['count']} connections "
-                                   f"({(cfg.get('_benchmark_sources') or {}).get('connection_target_min') or 'Thresholds target'})"})
+                                   f"({(cfg.get('_benchmark_sources') or {}).get('connection_target_min') or 'configured target'})"})
     for d, lab in (("TRIP_IN", "Trips in"), ("TRIP_OUT", "Trips out")):
         if cur["trips"][d]["excess_s"] is not None:
             opps.append({"area": lab, "excess_s": cur["trips"][d]["excess_s"],
@@ -2577,7 +2577,7 @@ def evidence_report(range: str = "-24h", start: str = "", stop: str = "", baseli
             "opportunity_note": "Estimated time that would be recovered if every event had met its approved benchmark. An estimate under stated assumptions - not an achieved saving.",
             "before_after": base,
             "deployment": ["PLC / DAQ-10 reachable from this PC (Modbus TCP 10.1.0.191:502) and the collector running",
-                           "Sensor units confirmed (Configure › Data source) and torque unit set",
+                           "Sensor units confirmed (Configure › Ratings & sensors) and torque unit set",
                            "Well programme, bit/BHA runs, mud checks, surveys and approved benchmarks entered (Configure)",
                            "Read-only: no set points or commands are written to the PLC; runs locally on this PC"],
             "limitations": [x["item"] + " - " + x["detail"] for x in rq["groups"]["D_not_implemented"]],

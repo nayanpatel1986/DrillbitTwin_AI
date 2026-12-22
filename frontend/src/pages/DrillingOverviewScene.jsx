@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { GENERATORS, fmtKw } from './powerPlant';
+import { GENERATORS, fmtKw, isRunning } from './powerPlant';
 import { blockY, bitPlacement, bitTopY, pumpStrokeSeconds, rotationCycleSeconds, tankLevel, fmt } from './drillingOverviewModel';
 
 // Drilling Overview scene: the approved reference artwork is the static equipment background (left rig column and the
@@ -20,7 +20,7 @@ export const drillingOverviewPicturesReady = () => PRELOADED.every((img) => img.
 const W = 1120, H = 864;
 const BOX = { fill: '#0d2230', stroke: '#3e5463' };
 const NAVY = { fill: '#0e1c36', stroke: '#6f86c6' };
-const AMBER = '#f5b324', LAV = '#c084fc', TEXT = '#e8edf2';
+const TEXT = '#e8edf2';
 // travelling block: original artwork position = sprite at y 154. Travel range on the drawing (top of sprite).
 const SPRITE = { x: 226, y: 154, w: 76, h: 196 };
 const Y_TOP = 66, Y_BOT = 252;          // sprite top at the crown limit / at 0 m
@@ -45,7 +45,7 @@ function useGlide(target, ms = 900) {
     return target == null ? null : v;
 }
 
-const val = (s, dp) => (s?.v == null ? (s?.text || '—') : fmt(s.v, dp ?? s.dp ?? 1));
+const val = (s, dp) => (s?.v == null ? (s?.text || '--') : fmt(s.v, dp ?? s.dp ?? 1));
 
 function Reading({ x, y, w, h, label, s, color = TEXT, style = BOX, labelSize = 16, valueSize = 26, dp, note }) {
     const v = val(s, dp);
@@ -53,8 +53,8 @@ function Reading({ x, y, w, h, label, s, color = TEXT, style = BOX, labelSize = 
         <rect x={x} y={y} width={w} height={h} rx="8" fill={style.fill} stroke={style.stroke} strokeWidth="1.6" />
         <text x={x + w / 2} y={y + labelSize + 4} textAnchor="middle" className="dov-lbl" style={{ fontSize: labelSize }}>{label}</text>
         <text x={x + w / 2} y={y + h - 9} textAnchor="middle" className="dov-val" style={{ fill: color, fontSize: valueSize }}>{v}
-            {v !== '—' && s.unit ? <tspan className="dov-unit" style={{ fill: color }} dx="4">{s.unit}</tspan> : null}</text>
-        <title>{`${label}: ${v === '—' ? (s?.note || 'no live value') : `${v} ${s.unit || ''}`}${note ? ` - ${note}` : ''}`}</title>
+            {v !== '--' && s.unit ? <tspan className="dov-unit" style={{ fill: color }} dx="4">{s.unit}</tspan> : null}</text>
+        <title>{`${label}: ${v === '--' ? (s?.note || 'no live value') : `${v} ${s.unit || ''}`}${note ? ` - ${note}` : ''}`}</title>
     </g>;
 }
 
@@ -66,7 +66,7 @@ function PairPanel({ y, h, rows, valueSize = 28, labelSize = 16 }) {
         return <g key={label}>
             <text x="20" y={ry + labelSize + 8} className="dov-lbl" style={{ fontSize: labelSize }}>{label}</text>
             <text x="168" y={ry + half - 10} textAnchor="end" className="dov-val" style={{ fill: r?.text && r.v == null ? '#94a3b8' : color, fontSize: r?.text && r.v == null ? Math.min(valueSize, 24) : valueSize }}>{v}
-                {v !== '—' && r.v != null && r.unit ? <tspan className="dov-unit" style={{ fill: color }} dx="4">{r.unit}</tspan> : null}</text>
+                {v !== '--' && r.v != null && r.unit ? <tspan className="dov-unit" style={{ fill: color }} dx="4">{r.unit}</tspan> : null}</text>
             <title>{`${label}: ${r?.v == null ? (r?.note || 'no live value') : `${v} ${r.unit || ''}`}`}</title>
         </g>;
     };
@@ -87,7 +87,7 @@ function GasDisplay({ cx, cy, label, g, unit }) {
     return <g className="dov-gas">
         <rect x={x} y={y} width={w} height={h} rx="7" fill={fill} stroke={edge} strokeWidth="1.8" />
         <text x={cx} y={y + 18} textAnchor="middle" className="dov-gas-l">{label}</text>
-        <text x={cx} y={y + 41} textAnchor="middle" className="dov-gas-v">{g.v == null ? '—' : fmt(g.v, unit === 'ppm' ? 0 : 1)}{g.v != null && <tspan dx="3" className="dov-gas-u">{unit}</tspan>}</text>
+        <text x={cx} y={y + 41} textAnchor="middle" className="dov-gas-v">{g.v == null ? '--' : fmt(g.v, unit === 'ppm' ? 0 : 1)}{g.v != null && <tspan dx="3" className="dov-gas-u">{unit}</tspan>}</text>
         {(hh || hi) && <text x={cx} y={y - 6} textAnchor="middle" className="dov-alarm">{g.label}</text>}
         <title>{`${label}: ${g.v == null ? 'no live reading (not zero)' : `${fmt(g.v, unit === 'ppm' ? 0 : 1)} ${unit} - ${g.label}`}. ${g.note || ''}`}</title>
     </g>;
@@ -117,7 +117,7 @@ function TankWindow({ x, y, w, h, name, vol, cap, sub, demo, onEdit }) {
             <path className="dov-wave" d={`M${x - 20} ${fy} q 10 -3 20 0 t 20 0 t 20 0 t 20 0 t 20 0 t 20 0 t 20 0 t 20 0 V${fy + 4} H${x - 20} Z`} fill="#5eead4" opacity=".55" />
         </g>}
         <text x={x + w / 2} y={y + 19} textAnchor="middle" className="dov-tank-n">{name}</text>
-        <text x={x + w / 2} y={y + h * .56} textAnchor="middle" className="dov-tank-p">{lv ? fmt(lv.pct, 0) : '—'}<tspan className="dov-tank-u" dx="3">%</tspan></text>
+        <text x={x + w / 2} y={y + h * .56} textAnchor="middle" className="dov-tank-p">{lv ? fmt(lv.pct, 0) : '--'}<tspan className="dov-tank-u" dx="3">%</tspan></text>
         <text x={x + w / 2} y={y + h * (sub ? .9 : .84)} textAnchor="middle" className="dov-tank-v">{val(vol, 1)}{known ? <tspan className="dov-tank-u" dx="3">{vol.unit || 'm³'}</tspan> : null}</text>
         <title>{`${name}${name === 'TANK 1' ? ' (suction tank)' : ''}: ${known ? `${fmt(vol.v, 2)} ${vol.unit || 'm³'} (DAQ-10)` : (vol.note || 'no live volume')}. ${lv ? `Level ${fmt(lv.pct, 1)} % of ${fmt(cap, 1)} capacity${demo ? ' (demo capacity)' : ''}${lv.over ? ' - ABOVE the entered capacity, check the capacity value' : ''}.` : 'Level % not shown: no tank capacity set (double-click the tank to set it).'}`}</title>
     </g>;
@@ -126,7 +126,7 @@ function TankWindow({ x, y, w, h, name, vol, cap, sub, demo, onEdit }) {
 const OP_STYLE = {
     DRILLING_ROTARY: { bg: '#16a34a', edge: '#86efac', fg: '#ffffff' },
     DRILLING_SLIDE: { bg: '#15803d', edge: '#86efac', fg: '#ffffff' },
-    REAMING: { bg: '#f59e0b', edge: '#fde68a', fg: '#1c1305' },
+    REAMING: { bg: '#0369a1', edge: '#7dd3fc', fg: '#ffffff' },
     CIRCULATING: { bg: '#0891b2', edge: '#67e8f9', fg: '#ffffff' },
     CONNECTION: { bg: '#7c3aed', edge: '#c4b5fd', fg: '#ffffff' },
     TRIP_IN: { bg: '#2563eb', edge: '#93c5fd', fg: '#ffffff' },
@@ -146,8 +146,8 @@ function PowerPlant({ plant }) {
         <rect x={PP.x} y={PP.y} width={PP.w} height={PP.h} rx="12" fill="#0c1b27" stroke="#2f4656" strokeWidth="1.6" />
         <path d="M452 34 l8 -10 v7 h6 l-8 10 v-7 z" fill="#38bdf8" />
         <text x="476" y="41" className="dov-plant-title">POWER PLANT · LIVE SINGLE-LINE VIEW</text>
-        <circle cx="1000" cy="36" r="5" fill={offline ? '#64748b' : '#4ade80'} />
-        <text x="1010" y="41" className="dov-plant-st" style={{ fill: offline ? '#94a3b8' : '#86efac' }}>{offline ? 'NO GEN DATA' : 'GEN DATA LIVE'}</text>
+        <circle cx="1000" cy="36" r="5" fill={offline ? '#64748b' : '#34d399'} />
+        <text x="1010" y="41" className="dov-plant-st" style={{ fill: offline ? '#94a3b8' : '#34d399' }}>{offline ? 'NO GEN DATA' : 'GEN DATA LIVE'}</text>
         {/* busbar and rig load */}
         <rect x="460" y={busY - 5} width="440" height="10" rx="5" fill={anyRun ? '#38bdf8' : '#334155'} />
         <text x="462" y={busY + 26} className="dov-plant-lbl">MAIN BUSBAR</text>
@@ -156,31 +156,32 @@ function PowerPlant({ plant }) {
         <text x="680" y="342" textAnchor="middle" className="dov-plant-lbl">RIG LOAD</text>
         <text x="680" y="370" textAnchor="middle" className="dov-plant-big">{plant.kw == null ? '--' : `${fmtKw(plant.kw)} kW`}</text>
         {plant.gens.map((g, i) => {
-            const x = xs[i], on = g.st.code === 'run', c = on ? g.color : '#475569';
+            const x = xs[i], on = isRunning(g.st), c = on ? g.color : '#475569';
+            const feeding = on && g.st.code !== 'running_unloaded';      // no load reading on the busbar: the breaker is not claimed closed
             return <g key={g.id}>
                 <text x={x} y="68" textAnchor="middle" className="dov-plant-kw" style={{ fill: on ? '#f8fafc' : '#94a3b8' }}>{fmtKw(g.kw)}<tspan className="dov-plant-u" dx="4">kW</tspan></text>
                 {/* load % from the generator controller; bar only when a reading exists */}
                 <text x={x - 44} y="89" className="dov-plant-lbl" style={{ fontSize: 11 }}>LOAD</text>
                 <text x={x + 44} y="89" textAnchor="end" className="dov-plant-load" style={{ fill: g.load == null ? '#94a3b8' : g.load >= 90 ? '#f87171' : g.load >= 80 ? '#fbbf24' : '#f8fafc' }}>{g.load == null ? '--' : Math.round(g.load)}<tspan className="dov-plant-u" dx="2">%</tspan></text>
                 <rect x={x - 44} y="94" width="88" height="6" rx="3" fill="#1e293b" />
-                {g.load != null && <rect x={x - 44} y="94" width={88 * Math.max(0, Math.min(1, g.load / 100))} height="6" rx="3" fill={g.load >= 90 ? '#ef4444' : g.load >= 80 ? '#f59e0b' : g.color} />}
+                {g.load != null && <rect x={x - 44} y="94" width={88 * Math.max(0, Math.min(1, g.load / 100))} height="6" rx="3" fill={g.load >= 90 ? '#f87171' : g.load >= 80 ? '#fbbf24' : g.color} />}
                 <circle cx={x - 30} cy="114" r="4.5" fill={g.st.color} />
                 <text x={x - 21} y="118.5" className="dov-plant-st" style={{ fill: g.st.color }}>{g.st.short || g.st.label}</text>
                 <circle cx={x} cy="160" r="33" fill="#0b1620" stroke={c} strokeWidth="2.6" />
                 <text x={x} y="154" textAnchor="middle" className="dov-plant-g" style={{ fill: on ? g.color : '#94a3b8' }}>G</text>
                 <path d={`M ${x - 12} 163 q 6 -9 12 0 t 12 0`} fill="none" stroke={on ? g.color : '#94a3b8'} strokeWidth="2.2" />
                 <text x={x} y="183" textAnchor="middle" className="dov-plant-name" style={{ fontSize: 12 }}>{g.title}</text>
-                <line x1={x} y1="193" x2={x} y2={busY - 5} stroke={c} strokeWidth="4" className={on ? 'dov-plant-flow' : ''} />
-                <rect x={x - 11} y="216" width="22" height="22" rx="3" fill={on ? g.color : '#0b1620'} stroke={on ? g.color : '#64748b'} strokeWidth="2" />
-                <text x={x + 17} y="232" className="dov-plant-cb">{on ? 'CB CLOSED' : 'CB —'}</text>
+                <line x1={x} y1="193" x2={x} y2={busY - 5} stroke={feeding ? c : '#475569'} strokeWidth="4" className={feeding ? 'dov-plant-flow' : ''} />
+                <rect x={x - 11} y="216" width="22" height="22" rx="3" fill={feeding ? g.color : '#0b1620'} stroke={feeding ? g.color : '#64748b'} strokeWidth="2" />
+                <text x={x + 17} y="232" className="dov-plant-cb">{feeding ? 'CB CLOSED' : 'CB --'}</text>
                 <title>{`${g.title}: ${g.st.label}${g.kw != null ? `, ${fmtKw(g.kw)} kW` : ''}${g.load != null ? `, load ${Math.round(g.load)} % (generator controller)` : ', load: no reading'}${g.kvar != null ? `, ${fmtKw(g.kvar)} kVAR` : ''}`}</title>
             </g>;
         })}
         {/* fleet totals */}
         {[
-            [58, 'TOTAL ACTIVE POWER', plant.kw == null ? '--' : fmtKw(plant.kw), 'kW', '#4ade80', `sum of ${plant.kwN} reporting`],
-            [176, 'TOTAL REACTIVE POWER', plant.kvar == null ? '--' : fmtKw(plant.kvar), 'kVAR', '#fbbf24', ''],
-            [294, 'GENERATORS RUNNING', `${plant.running}/${GENERATORS.length}`, '', '#38bdf8', plant.noData ? `${plant.noData} without data` : ''],
+            [58, 'TOTAL ACTIVE POWER', plant.kw == null ? '--' : fmtKw(plant.kw), 'kW', TEXT, `sum of ${plant.kwN} reporting`],
+            [176, 'TOTAL REACTIVE POWER', plant.kvar == null ? '--' : fmtKw(plant.kvar), 'kVAR', TEXT, ''],
+            [294, 'GENERATORS RUNNING', `${plant.running}/${GENERATORS.length}`, '', TEXT, plant.noData ? `${plant.noData} without data` : ''],
         ].map(([y, l, v, u, c, sub]) => <g key={l}>
             <rect x="914" y={y} width="190" height="106" rx="9" fill="#0b1620" stroke={c} strokeOpacity=".45" strokeWidth="1.4" />
             <text x="926" y={y + 26} className="dov-plant-lbl" style={{ fontSize: 11.5, letterSpacing: '.06em' }}>{l}</text>
@@ -204,7 +205,7 @@ export default function DrillingOverviewScene({ s, rams, gas, plant, rigName, op
     const p1 = pumpStrokeSeconds(s.spm1.raw), p2 = pumpStrokeSeconds(s.spm2.raw);
     const tdBottom = sy + SPRITE.h - 6, blockTop = sy + 12;
     const bitTop = useGlide(bitTopY(bit)) ?? 790;          // bit follows Bit Depth over the whole well (rig structure -> hole bottom)
-    const heightTxt = s.height.v == null ? '—' : fmt(s.height.v, 2);
+    const heightTxt = s.height.v == null ? '--' : fmt(s.height.v, 2);
     const hose = `M366 360 V350 C366 ${320 + dy * 0.5} 330 ${312 + dy} 296 ${312 + dy}`;
     return <svg className="dov-scene" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="Drilling overview">
         <defs>
@@ -243,11 +244,11 @@ export default function DrillingOverviewScene({ s, rams, gas, plant, rigName, op
         <line x1="286" y1={sy + 45} x2="323" y2={sy + 45} stroke="#e8edf2" strokeWidth="2" /><circle cx="284" cy={sy + 45} r="5" fill="#e8edf2" />
         <g className="dov-read"><rect x="323" y={sy + 12} width="98" height="60" rx="7" fill={NAVY.fill} stroke={NAVY.stroke} strokeWidth="1.6" />
             <text x="372" y={sy + 33} textAnchor="middle" className="dov-lbl" style={{ fontSize: 18 }}>HEIGHT</text>
-            <text x="372" y={sy + 62} textAnchor="middle" className="dov-val" style={{ fontSize: 24 }}>{heightTxt}{heightTxt !== '—' && <tspan className="dov-unit" dx="4">m</tspan>}</text></g>
+            <text x="372" y={sy + 62} textAnchor="middle" className="dov-val" style={{ fontSize: 24 }}>{heightTxt}{heightTxt !== '--' && <tspan className="dov-unit" dx="4">m</tspan>}</text></g>
 
         {/* left readings (same places and style as the artwork) */}
-        <PairPanel y={66} h={152} valueSize={36} labelSize={18} rows={[['Hook Load', s.hookLoad, AMBER], ['WOB', s.wob, TEXT]]} />
-        <PairPanel y={228} h={152} valueSize={32} labelSize={18} rows={[['Rotary RPM', s.rpm, LAV], ['Rotary Torque', s.torque, '#5eead4']]} />
+        <PairPanel y={66} h={152} valueSize={36} labelSize={18} rows={[['Hook Load', s.hookLoad, TEXT], ['WOB', s.wob, TEXT]]} />
+        <PairPanel y={228} h={152} valueSize={32} labelSize={18} rows={[['Rotary RPM', s.rpm, TEXT], ['Rotary Torque', s.torque, TEXT]]} />
         <GasDisplay cx={95} cy={432} label="LEL BN" g={gas.lelBN} unit="%LEL" />
         <GasDisplay cx={175} cy={432} label="H₂S BN" g={gas.h2sBN} unit="ppm" />
         {rams.map((r, i) => <RamPlate key={r.name} y={492 + i * 47.5} r={r} />)}
@@ -292,16 +293,16 @@ export default function DrillingOverviewScene({ s, rams, gas, plant, rigName, op
             <rect x={x - 6} y="738" width="116" height="68" rx="8" fill={BOX.fill} stroke={BOX.stroke} strokeWidth="1.6" />
             <text x={x + 4} y="760" className="dov-lbl" style={{ fontSize: 18, fill: TEXT, fontWeight: 700 }}>{n}</text>
             {sp.v != null && <g>
-                <circle cx={x + 56} cy="754" r="5" fill={sp.v > 0 ? '#22c55e' : '#64748b'} />
-                <text x={x + 64} y="759" className="dov-state" style={{ fill: sp.v > 0 ? '#86efac' : '#94a3b8' }}>{sp.v > 0 ? 'RUN' : 'STOP'}</text>
+                <circle cx={x + 56} cy="754" r="5" fill={sp.v > 0 ? '#34d399' : '#64748b'} />
+                <text x={x + 64} y="759" className="dov-state" style={{ fill: sp.v > 0 ? '#34d399' : '#94a3b8' }}>{sp.v > 0 ? 'RUN' : 'STOP'}</text>
             </g>}
             <text x={x + 52} y="794" textAnchor="middle" className="dov-pv" style={{ fontSize: 26 }}>{val(sp, 0)}<tspan className="dov-unit" dx="4">spm</tspan></text>
             <title>{`${n}: ${val(sp, 0)} SPM. Per-pump discharge pressure is not on the DAQ-10 - pump pressure (standpipe) is shown in the bottom strip.`}</title></g>)}
         <g className="dov-totals"><rect x="466" y="808" width="534" height="54" rx="8" fill={BOX.fill} stroke={BOX.stroke} strokeWidth="1.6" />
             {[
                 [555, 'Total SPM', val(s.totSpm, 0), s.totSpm.v != null ? 'spm' : '', TEXT, 'DAQ-10 TOT_SPM'],
-                [733, 'Total Strokes', s.totStrokes.v == null ? '—' : fmt(s.totStrokes.v, 0), '', TEXT, 'DAQ-10 TOT_STRK counter as reported by the PLC (not summed from SPM).'],
-                [911, 'Pump Pressure', val(s.spp, 0), s.spp.v != null && s.spp.unit ? s.spp.unit : '', '#22d3ee', `Pump pressure = standpipe pressure (DAQ-10 STP_PRS), the common discharge of both pumps.${s.spp.v == null ? ` ${s.spp.note || 'No live value.'}` : ''}`],
+                [733, 'Total Strokes', s.totStrokes.v == null ? '--' : fmt(s.totStrokes.v, 0), '', TEXT, 'DAQ-10 TOT_STRK counter as reported by the PLC (not summed from SPM).'],
+                [911, 'Pump Pressure', val(s.spp, 0), s.spp.v != null && s.spp.unit ? s.spp.unit : '', TEXT, `Pump pressure = standpipe pressure (DAQ-10 STP_PRS), the common discharge of both pumps.${s.spp.v == null ? ` ${s.spp.note || 'No live value.'}` : ''}`],
             ].map(([cx, label, v, unit, color, tip]) => <g key={label}>
                 <text x={cx} y="826" textAnchor="middle" className="dov-lbl" style={{ fontSize: 15 }}>{label}</text>
                 <text x={cx} y="853" textAnchor="middle" className="dov-val" style={{ fill: color, fontSize: 22 }}>{v}{unit ? <tspan className="dov-unit" dx="4">{unit}</tspan> : null}</text>

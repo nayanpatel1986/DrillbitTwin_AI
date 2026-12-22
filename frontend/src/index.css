@@ -13,6 +13,16 @@
   --bg-theme: #0f172a;
   --card-bg: rgba(30, 41, 59, 0.92);
   --card-border: rgba(51, 65, 85, 0.8);
+
+  /* Status and alarm colours. Same values as STATUS_HEX in display.js; rules are described there. */
+  --st-ok: #34d399;
+  --st-info: #38bdf8;
+  --st-warn: #fbbf24;
+  --st-alarm: #f87171;
+  --st-off: #94a3b8;
+  --st-none: #64748b;
+  --st-warn-fill: #f59e0b;
+  --st-alarm-fill: #dc2626;
 }
 
 html,
@@ -54,7 +64,26 @@ body {
   .btn-primary {
     @apply bg-nov-blue hover:bg-nov-blue/90 text-white;
   }
+  .st-alarm-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 900;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    box-shadow: 0 6px 16px -6px rgba(0, 0, 0, 0.8);
+  }
+  .st-alarm-tag > span { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: stBlink 1s ease-in-out infinite; }
+  .st-alarm-tag.is-sm { padding: 2px 9px; font-size: 10px; }
+  .st-alarm-tag.is-alarm { background: var(--st-alarm-fill); color: #fff; }
+  .st-alarm-tag.is-warn { background: var(--st-warn-fill); color: #111827; }
 }
+@keyframes stBlink { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .st-alarm-tag > span { animation: none; } }
 
 
 /* React Grid Layout Styling */

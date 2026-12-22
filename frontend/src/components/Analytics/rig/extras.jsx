@@ -132,7 +132,7 @@ export function StringSpeed() {
             <Kpi label="Trips in period" value={trips.length} />
             <Kpi label="Moving speed (median of trips)" value={moving.length ? fmt([...moving].sort((a, b) => a - b)[Math.floor(moving.length / 2)], 1) : '--'} unit="m/min" sub="Bit speed while moving" />
             <Kpi label="Fastest trip (moving)" value={moving.length ? fmt(Math.max(...moving), 1) : '--'} unit="m/min" />
-            <Kpi label="Approved max trip speed" value={isNum(limit) ? fmt(limit, 1) : 'Not set'} unit={isNum(limit) ? 'm/min' : undefined} sub="Configure › Thresholds › Approved targets" tone={isNum(limit) ? undefined : 'muted'} />
+            <Kpi label="Approved max trip speed" value={isNum(limit) ? fmt(limit, 1) : 'Not set'} unit={isNum(limit) ? 'm/min' : undefined} sub="Configure › Targets & limits" tone={isNum(limit) ? undefined : 'muted'} />
         </div>
         <Card title="Bit position, block and hook load" action={<ZoomBar zoom={zoom} setZoom={setZoom} />}>
             {keys.length ? <SyncTrends data={data} rows={rows} params={keys} zoom={zoom} setZoom={setZoom} panelHeight={70} /> : <Empty>No hoisting data.</Empty>}

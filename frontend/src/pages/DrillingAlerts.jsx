@@ -15,9 +15,9 @@ const SEV = {
 };
 const KIND = { limit: 'Limit exceeded', trend: 'Abnormal trend', advisory: 'Predictive advisory' };
 const ST_TXT = { on: 'On', suspended: 'Suspended', off: 'Off', unavailable: 'Unavailable' };
-const hhmmss = t => (t ? new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : '—');
-const dt = t => (t ? new Date(t * 1000).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : '—');
-const fmtV = (v, u) => (v == null ? '—' : `${Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : (Math.round(v * 100) / 100).toString()}`);
+const hhmmss = t => (t ? new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : '--');
+const dt = t => (t ? new Date(t * 1000).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : '--');
+const fmtV = (v, u) => (v == null ? '--' : `${Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : (Math.round(v * 100) / 100).toString()}`);
 const SOUND_KEY = 'drillbit.alerts.sound';
 
 function beep() {
@@ -73,8 +73,8 @@ function Evidence({ a }) {
     if (e.transfers) rows.push(['Recorded transfers', e.transfers.join(', ')]);
     if (e.hookload_zero) rows.push(['Hook-load zero', String(e.hookload_zero)]);
     if (e.independent_evidence) rows.push(['Independent evidence', e.independent_evidence.map(x => x.title).join(', ')]);
-    if (e.settings) rows.push(['Settings used', Object.entries(e.settings).map(([k, v]) => `${k}: ${v ?? '—'}`).join(' · ')]);
-    if (e.stands) rows.push(['Last stands (dev / cum m³)', e.stands.map(s => `#${s.n} ${s.deviation_m3 ?? '—'} / ${s.cum_deviation_m3 ?? '—'}`).join(' · ')]);
+    if (e.settings) rows.push(['Settings used', Object.entries(e.settings).map(([k, v]) => `${k}: ${v ?? '--'}`).join(' · ')]);
+    if (e.stands) rows.push(['Last stands (dev / cum m³)', e.stands.map(s => `#${s.n} ${s.deviation_m3 ?? '--'} / ${s.cum_deviation_m3 ?? '--'}`).join(' · ')]);
     if (e.rule_version) rows.push(['Rule version', e.rule_version]);
     return <div className="dal-evi">
         <table><tbody>{rows.map(([k, v]) => <tr key={k}><th>{k}</th><td>{v}</td></tr>)}</tbody></table>
@@ -98,8 +98,8 @@ function History({ onClose }) {
         <div className="dal-modal-body">{!d ? 'Loading…' : !d.items.length ? 'No alert events in this period.' : <table className="dal-hist"><thead><tr>
             <th>Raised</th><th>Alert</th><th>Severity</th><th>Operation</th><th>Value</th><th>Acknowledged</th><th>Cleared</th></tr></thead><tbody>
             {d.items.map(a => <React.Fragment key={a.id}><tr className={SEV[a.severity]?.cls} onClick={() => setOpen(open === a.id ? null : a.id)}>
-                <td>{dt(a.raised_t)}</td><td>{a.title}{a.escalated ? ` (${a.escalated})` : ''}</td><td>{SEV[a.severity]?.label}</td><td>{a.operation || '—'}</td>
-                <td>{fmtV(a.value)} {a.unit}</td><td>{a.ack_t ? `${dt(a.ack_t)} ${a.ack_by}${a.ack_comment ? ` - ${a.ack_comment}` : ''}` : '—'}</td>
+                <td>{dt(a.raised_t)}</td><td>{a.title}{a.escalated ? ` (${a.escalated})` : ''}</td><td>{SEV[a.severity]?.label}</td><td>{a.operation || '--'}</td>
+                <td>{fmtV(a.value)} {a.unit}</td><td>{a.ack_t ? `${dt(a.ack_t)} ${a.ack_by}${a.ack_comment ? ` - ${a.ack_comment}` : ''}` : '--'}</td>
                 <td>{a.cleared_t ? `${dt(a.cleared_t)} - ${a.clear_reason}` : a.unresolved_since ? 'Unresolved - data unavailable' : 'Open'}</td></tr>
                 {open === a.id && <tr><td colSpan={7}><Evidence a={a} /></td></tr>}</React.Fragment>)}</tbody></table>}</div>
     </div></div>;

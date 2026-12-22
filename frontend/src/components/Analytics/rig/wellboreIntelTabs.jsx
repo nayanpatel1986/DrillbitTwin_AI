@@ -483,7 +483,7 @@ function Cleaning({ data, du, rows, domain, span, u }) {
     return <div className="ds-grid">
         <div className="ds-kpis" style={{ ...KPIROW('repeat(5, minmax(0, 1fr))'), height: U(88) }}>
             <KpiRing icon={Waves} label="Cuttings Concentration" value={fmt(c.cuttings_pct, 2)} unit="%" status={c.cut_level === 'Unknown' && !cur.drilling_now ? 'Not drilling' : `${c.cut_level} · model`} tone={LV_TONE[c.cut_level]} basis={`Limit ${tg.cuttings_max_pct ?? 'not set'} % (${tg.source?.cuttings_max_pct})`} />
-            <KpiRing icon={Wind} label="Annular Velocity (open hole)" value={fmt(cur.av_now, 2)} unit="m/s" status={cur.pumping_now ? `${c.av_level} · min ${tg.av_min_mps ?? '—'}` : 'Pumps off'} tone={cur.pumping_now ? LV_TONE[c.av_level] : 'muted'} basis={`Q ÷ annular area of the slowest open-hole interval; minimum from ${tg.source?.av_min_mps}`} />
+            <KpiRing icon={Wind} label="Annular Velocity (open hole)" value={fmt(cur.av_now, 2)} unit="m/s" status={cur.pumping_now ? `${c.av_level} · min ${tg.av_min_mps ?? '--'}` : 'Pumps off'} tone={cur.pumping_now ? LV_TONE[c.av_level] : 'muted'} basis={`Q ÷ annular area of the slowest open-hole interval; minimum from ${tg.source?.av_min_mps}`} />
             <KpiRing icon={Activity} label="Return Flow" value={ret[0]} unit={ret[1]} status={ret[2]} tone={ret[3]} basis={data.inputs.flow_cal?.ref || 'Paddle % is not a flow rate without a verified calibration'} />
             <KpiRing icon={Layers} label="Pit Volume / Active" value={fmt(c.active_m3, 1)} unit="m³" status={isNum(c.unexplained_m3) ? `Unexplained ${sgn(c.unexplained_m3)}${fmt(c.unexplained_m3, 2)} m³` : 'Tanks not mapped'} tone={c.unexplained_m3 ? 'warn' : isNum(c.active_m3) ? 'ok' : 'muted'} basis="Sum of configured active tanks (measured); transfers / tripping / sensor steps excluded from 'unexplained'" />
             <KpiRing icon={TrendingDown} label="Settling Trend (transport ratio)" value={isNum(c.transport_ratio) ? fmt(c.transport_ratio * 100, 0) : null} unit="%" status={rtT ? `${rtT.dir} (1 h)` : 'Insufficient data'} tone={rtT ? (rtT.dir === 'Decreasing' ? 'warn' : 'ok') : 'muted'} basis="Transport ratio = 1 − slip velocity (Moore) ÷ annular velocity; trend = median of the 2nd half vs 1st half of the last hour" />
@@ -556,7 +556,7 @@ function Hydraulics({ data, du, rows, domain, span, u, fs }) {
                     ['Hydraulic Horsepower (total / bit)', cur.pumping_now && isNum(cur.hhp_total) ? `${fmt(cur.hhp_total, 0)} / ${fmt(cur.hhp_bit, 0)} hp` : '--'],
                     ['HSI / Jet Velocity', cur.pumping_now && isNum(cur.hsi) ? `${fmt(cur.hsi, 2)} hp/in² · ${fmt(cur.jet_velocity_fts * 0.3048, 0)} m/s` : '--'],
                     ['Flow Regime (DP / BHA)', cur.regimes ? `${cur.regimes.drill_pipe || '-'} / ${cur.regimes.bha || '-'}` : '--'],
-                    ['Model vs SPP', dist && dist.measured_psi ? `${fmt((100 * dist.residual_psi) / dist.measured_psi, 1)} % (tol ${tol ?? '—'} %)` : '--',
+                    ['Model vs SPP', dist && dist.measured_psi ? `${fmt((100 * dist.residual_psi) / dist.measured_psi, 1)} % (tol ${tol ?? '--'} %)` : '--',
                         dist && dist.measured_psi && Math.abs((100 * dist.residual_psi) / dist.measured_psi) <= (tol || 10) ? 'tx-ok' : 'tx-warn'],
                 ]} />
             </Panel>
@@ -685,7 +685,7 @@ function Risk({ data, du, domain, span, u, fs }) {
             </Panel>
             <Panel title="Active Risk Events" sub="(surface indicators — verify)">
                 <Table cls="ds-table-tight" head={['Time', 'Event', 'Severity', 'Value', 'Status']}
-                    rows={r.events.map(e => [fmtTime(e.t), <span key="e" title={e.basis}>{e.event}</span>, <span key="s" className={`wb-sev is-${sev[e.severity]}`}>{e.severity}</span>, e.value || '—', e.status])}
+                    rows={r.events.map(e => [fmtTime(e.t), <span key="e" title={e.basis}>{e.event}</span>, <span key="s" className={`wb-sev is-${sev[e.severity]}`}>{e.severity}</span>, e.value || '--', e.status])}
                     empty="No indicator events in the selected period." />
             </Panel>
         </div>

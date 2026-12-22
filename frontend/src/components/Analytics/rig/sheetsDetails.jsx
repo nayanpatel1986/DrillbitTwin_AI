@@ -81,10 +81,10 @@ export function StandSheetModal({ onClose }) {
                     <th>In plan range WOB/RPM/Flow/SPP</th><th>Stand time</th><th>Connection</th><th>B→S / slips / S→B</th><th>Excess (conn / stand / pre / post)</th></tr></thead>
                 <tbody>{ss.stands.map(s => <tr key={s.n}><td>{s.n}</td><td>{fmtTime(s.start, true)}</td><td>{fmt(s.depth_from, 1)}–{fmt(s.depth_to, 1)}</td><td>{fmt(s.footage_m, 1)}</td><td>{fmtDur(s.on_bottom_s)}</td>
                     <td>{fmt(s.rop_mph, 1)}</td><td>{fmt(s.slide_pct, 0)}</td><td>{fmt(s.avg.wob, 1)}</td><td>{fmt(s.avg.rpm, 0)}</td><td>{fmt(s.avg.flow, 0)}</td><td>{fmt(s.avg.spp, 0)}</td>
-                    <td>{['wob', 'rpm', 'flow', 'spp'].map(k => (s.adherence[k] ? `${fmt(s.adherence[k].pct_in_range, 0)}%` : '—')).join(' / ')}</td>
-                    <td>{s.stand_s != null ? fmtDur(s.stand_s) : '—'}</td><td>{s.connection_s != null ? fmtDur(s.connection_s) : '—'}</td>
-                    <td>{s.phases ? `${fmtDur(s.phases.bottom_to_slips_s)} / ${fmtDur(s.phases.in_slips_s)} / ${fmtDur(s.phases.slips_to_bottom_s)}` : '—'}</td>
-                    <td className={s.conn_excess_s > 0 || Object.values(s.bm_excess || {}).some(v => v > 0) ? 'sd-warn' : ''}>{[s.conn_excess_s, s.bm_excess?.stand_s, s.bm_excess?.pre_connection_s, s.bm_excess?.post_connection_s].map(v => (v != null ? fmtDur(v) : '—')).join(' / ')}</td></tr>)}</tbody>
+                    <td>{['wob', 'rpm', 'flow', 'spp'].map(k => (s.adherence[k] ? `${fmt(s.adherence[k].pct_in_range, 0)}%` : '--')).join(' / ')}</td>
+                    <td>{s.stand_s != null ? fmtDur(s.stand_s) : '--'}</td><td>{s.connection_s != null ? fmtDur(s.connection_s) : '--'}</td>
+                    <td>{s.phases ? `${fmtDur(s.phases.bottom_to_slips_s)} / ${fmtDur(s.phases.in_slips_s)} / ${fmtDur(s.phases.slips_to_bottom_s)}` : '--'}</td>
+                    <td className={s.conn_excess_s > 0 || Object.values(s.bm_excess || {}).some(v => v > 0) ? 'sd-warn' : ''}>{[s.conn_excess_s, s.bm_excess?.stand_s, s.bm_excess?.pre_connection_s, s.bm_excess?.post_connection_s].map(v => (v != null ? fmtDur(v) : '--')).join(' / ')}</td></tr>)}</tbody>
             </table></div>
             <p className="sd-method">{ss.method} Units: WOB t, flow gpm, SPP psi, ROP m/hr.</p>
         </>}
@@ -120,7 +120,7 @@ export function TripSheetModal({ onClose }) {
     const t = trips[k ?? trips.length - 1];
     return <DetailsModal title="Trip sheet — expected vs measured displacement" onClose={onClose}>
         <Head data={q.data} range={range} setRange={setRange} part="trips" params={params}
-            note={ts ? `Pipe-fill assumption: ${ts.pipe_fill === 'open' ? 'open-end (steel)' : ts.pipe_fill === 'closed' ? 'closed-end (float / wet)' : 'NOT SET (Configure › Thresholds)'} · watch ${ts.thresholds.watch_m3 ?? '—'} / alert ${ts.thresholds.alert_m3 ?? '—'} m³` : null} />
+            note={ts ? `Pipe-fill assumption: ${ts.pipe_fill === 'open' ? 'open-end (steel)' : ts.pipe_fill === 'closed' ? 'closed-end (float / wet)' : 'NOT SET (Configure › Targets & limits)'} · watch ${ts.thresholds.watch_m3 ?? '--'} / alert ${ts.thresholds.alert_m3 ?? '--'} m³` : null} />
         {!q.data ? <p className="sd-muted">{q.error || 'Loading…'}</p> : !q.data.available || !ts?.available ? <p className="sd-muted">{q.data.reason || ts?.reason}</p> : <>
             <div className="sd-chips sd-trips">{trips.map((x, i) => <button key={i} type="button" aria-pressed={t === x} onClick={() => setK(i)}>
                 {x.direction === 'TRIP_IN' ? 'RIH' : 'POOH'} {fmtTime(x.start, true)} · {x.n_stands} stands{x.max_indicator ? ` · ${x.max_indicator}` : ''}</button>)}</div>
@@ -143,7 +143,7 @@ export function TripSheetModal({ onClose }) {
                     <thead><tr><th>#</th><th>Time</th><th>Bit from–to (m)</th><th>Length</th><th>Component at rotary</th><th>Exp. open</th><th>Exp. closed</th><th>Expected</th>
                         <th>Measured ({t.direction === 'TRIP_IN' ? 'returns' : 'fill'})</th><th>Deviation</th><th>Cumulative</th><th>Stand cycle{t.stand_cycle_benchmark_s ? ` (bm ${fmtDur(t.stand_cycle_benchmark_s)})` : ''}</th><th>Flags</th></tr></thead>
                     <tbody>{t.stands.map(s => <tr key={s.n} className={s.indicator ? `sd-row-${s.indicator}` : ''}><td>{s.n}</td><td>{fmtTime(s.start, true)}</td><td>{fmt(s.bit_from, 1)}–{fmt(s.bit_to, 1)}</td>
-                        <td>{fmt(s.length_m, 1)}</td><td>{s.component || '—'}</td><td>{fmt(s.expected_open_m3, 3)}</td><td>{fmt(s.expected_closed_m3, 3)}</td><td>{fmt(s.expected_m3, 3)}</td>
+                        <td>{fmt(s.length_m, 1)}</td><td>{s.component || '--'}</td><td>{fmt(s.expected_open_m3, 3)}</td><td>{fmt(s.expected_closed_m3, 3)}</td><td>{fmt(s.expected_m3, 3)}</td>
                         <td>{fmt(s.measured_m3, 3)}</td><td>{fmt(s.deviation_m3, 3)}</td><td>{fmt(s.cum_deviation_m3, 3)}</td>
                         <td className={s.cycle_excess_s > 0 ? 'sd-warn' : ''}>{fmtDur(s.cycle_s)}{s.cycle_excess_s ? ` (+${fmtDur(s.cycle_excess_s)})` : ''}</td><td className="sd-flags">{[s.indicator && `${s.indicator}: check`, ...s.flags].filter(Boolean).join('; ') || ''}</td></tr>)}</tbody>
                 </table></div>
@@ -167,8 +167,8 @@ export function FlowbackModal({ onClose }) {
                 <div className="sd-scroll sd-evlist"><table className="sd-table">
                     <thead><tr><th>Pump stop</th><th>MD</th><th>Before</th><th>Flow before</th><th>Max pit Δ</th><th>Flow-out &lt;5 %</th><th>Ref. n</th><th>Indicator</th></tr></thead>
                     <tbody>{evs.map((x, i) => <tr key={x.t} className={`${i === k ? 'is-sel' : ''} ${x.indicator ? 'sd-row-watch' : ''}`} onClick={() => setK(i)}>
-                        <td>{fmtTime(x.t, true)}</td><td>{fmt(x.depth, 0)}</td><td>{OP[x.op_before] || x.op_before || '—'}</td><td>{fmt(x.flow_before_gpm, 0)} gpm</td><td>{fmt(x.max_gain_m3, 2)} m³</td>
-                        <td>{x.flow_out_decay_s != null ? fmtDur(x.flow_out_decay_s) : '—'}</td><td>{x.n_reference}</td><td>{x.indicator ? 'outside envelope' : x.transfer_in_window ? 'transfer – excluded' : x.envelope ? 'within' : 'no envelope'}</td></tr>)}</tbody>
+                        <td>{fmtTime(x.t, true)}</td><td>{fmt(x.depth, 0)}</td><td>{OP[x.op_before] || x.op_before || '--'}</td><td>{fmt(x.flow_before_gpm, 0)} gpm</td><td>{fmt(x.max_gain_m3, 2)} m³</td>
+                        <td>{x.flow_out_decay_s != null ? fmtDur(x.flow_out_decay_s) : '--'}</td><td>{x.n_reference}</td><td>{x.indicator ? 'outside envelope' : x.transfer_in_window ? 'transfer – excluded' : x.envelope ? 'within' : 'no envelope'}</td></tr>)}</tbody>
                 </table></div>
                 {e && <div>
                     <div className="sd-sub">{fmtTime(e.t, true)} · MD {fmt(e.depth, 0)} m · {e.section || 'section unknown'}{e.partial ? ` · pumps restarted after ${fmtDur(e.duration_s)}` : ''}</div>
@@ -186,7 +186,7 @@ export function FlowbackModal({ onClose }) {
 export function EvidenceModal({ title, rows, method, onClose, simulated }) {
     return <DetailsModal title={title} onClose={onClose}>
         {simulated && <div className="sd-head"><span className="sd-sim">DEMO MODE — SIMULATED DATA</span></div>}
-        <table className="sd-table sd-kv"><tbody>{(rows || []).map(([k, v], i) => <tr key={i}><th>{k}</th><td>{v ?? '—'}</td></tr>)}</tbody></table>
+        <table className="sd-table sd-kv"><tbody>{(rows || []).map(([k, v], i) => <tr key={i}><th>{k}</th><td>{v ?? '--'}</td></tr>)}</tbody></table>
         {method && <p className="sd-method">{method}</p>}
     </DetailsModal>;
 }
@@ -227,14 +227,14 @@ export function ConnectionLogModal({ data, rows, onClose }) {
     return <DetailsModal title="Connection log — events, boundaries and exclusions" onClose={onClose}>
         <div className="sd-head">{sim && <span className="sd-sim">DEMO MODE — SIMULATED DATA</span>}
             <span className="sd-note">{c.count || 0} connection(s) · median {c.median_s != null ? fmtDur(c.median_s) : '--'} · P10 {c.p10_s != null ? fmtDur(c.p10_s) : '--'} · P90 {c.p90_s != null ? fmtDur(c.p90_s) : '--'}
-                {' · '}{tgt ? `approved target ${fmtDur(tgt)}${src ? ` (${src})` : ' (Thresholds)'}` : 'no approved target — excess not calculated'}</span></div>
+                {' · '}{tgt ? `approved target ${fmtDur(tgt)}${src ? ` (${src})` : ' (Targets & limits)'}` : 'no approved target — excess not calculated'}</span></div>
         <div className="sd-grid2 sd-fb">
             <div className="sd-scroll sd-evlist"><table className="sd-table">
                 <thead><tr><th>Start</th><th>MD (m)</th><th>Duration</th><th>B→S / slips / S→B</th><th>vs target</th><th>Excess</th></tr></thead>
                 <tbody>{items.map((x, i) => <tr key={x.start} className={i === k ? 'is-sel' : ''} onClick={() => setK(i)}>
                     <td>{T(x.start)}</td><td>{fmt(x.depth, 1)}</td><td>{fmtDur(x.duration_s)}</td>
                     <td>{x.phases ? `${fmtDur(x.phases.bottom_to_slips_s)} / ${fmtDur(x.phases.in_slips_s)} / ${fmtDur(x.phases.slips_to_bottom_s)}` : 'no slips signal'}</td>
-                    <td className={x.status === 'Above target' ? 'sd-warn' : ''}>{x.status || '—'}</td><td>{tgt ? fmtDur(Math.max(0, x.duration_s - tgt)) : '—'}</td></tr>)}</tbody>
+                    <td className={x.status === 'Above target' ? 'sd-warn' : ''}>{x.status || '--'}</td><td>{tgt ? fmtDur(Math.max(0, x.duration_s - tgt)) : '--'}</td></tr>)}</tbody>
             </table>{!items.length && <p className="sd-muted">No complete connections in the selected period.</p>}</div>
             {ev ? <div>
                 <div className="sd-sub">{T(ev.start)} → {T(ev.end)} · {fmtDur(ev.duration_s)} · shaded = connection (±2 min shown)</div>
@@ -256,15 +256,15 @@ const ST_TXT = { VALID: 'valid', VALID_ZERO: 'valid zero', UNMAPPED: 'unmapped',
 export function TraceModal({ page, params, onClose }) {
     const q = useApiGet('/analytics/trace', { page, ...params }, [page, JSON.stringify(params)]);
     const d = q.data;
-    const kv = rows => <table className="sd-table sd-kv"><tbody>{rows.map(([k, v], i) => <tr key={i}><th>{k}</th><td>{v ?? '—'}</td></tr>)}</tbody></table>;
+    const kv = rows => <table className="sd-table sd-kv"><tbody>{rows.map(([k, v], i) => <tr key={i}><th>{k}</th><td>{v ?? '--'}</td></tr>)}</tbody></table>;
     return <DetailsModal title="Evidence — sources, methods and coverage" onClose={onClose}>
         {!d ? <p className="sd-muted">{q.error || 'Loading…'}</p> : <>
             <div className="sd-head">{d.simulated && <span className="sd-sim">DEMO MODE — SIMULATED DATA</span>}<span className="sd-note">{d.data_status.label} — {d.data_status.detail}</span></div>
             <div className="sd-grid2">
                 <div><div className="sd-sub">Context</div>{kv([
-                    ['Rig / well', `${d.context.rig_name || d.context.rig || '—'} / ${d.context.well || '—'}`],
+                    ['Rig / well', `${d.context.rig_name || d.context.rig || '--'} / ${d.context.well || '--'}`],
                     ['Section (programme)', d.context.section || 'no programme section at this depth'],
-                    ['Hole depth (latest)', d.context.hole_depth_m != null ? `${fmt(d.context.hole_depth_m, 1)} m` : '—'],
+                    ['Hole depth (latest)', d.context.hole_depth_m != null ? `${fmt(d.context.hole_depth_m, 1)} m` : '--'],
                     ['Bit run', d.context.bit_run != null ? `run ${d.context.bit_run} · ${fmt(d.context.bit, 3)}" · ${d.context.bit_serial || ''}` : 'no bit in hole (record)'],
                     ['Period', `${fmtTime(d.window.start, true)} – ${fmtTime(d.window.stop, true)}${d.window.live ? ' (live)' : ''}`],
                     ['Time zone', d.window.timezone]])}
@@ -278,7 +278,7 @@ export function TraceModal({ page, params, onClose }) {
                     ['MSE inputs', d.configuration.mse_units_ok === false ? 'blocked — WOB/RPM units not confirmed' : 'allowed']])}</div>
                 <div><div className="sd-sub">Source tags ({d.coverage.samples} samples in period)</div>
                     <table className="sd-table"><thead><tr><th>Signal</th><th>Tag</th><th>Status</th><th>Samples</th></tr></thead>
-                        <tbody>{d.tags.map(t => <tr key={t.key}><td>{t.label}</td><td>{(t.tags || []).join(', ') || '—'}</td><td>{ST_TXT[t.status] || t.status}{t.note ? ` — ${t.note}` : ''}</td><td>{t.samples}</td></tr>)}</tbody></table>
+                        <tbody>{d.tags.map(t => <tr key={t.key}><td>{t.label}</td><td>{(t.tags || []).join(', ') || '--'}</td><td>{ST_TXT[t.status] || t.status}{t.note ? ` — ${t.note}` : ''}</td><td>{t.samples}</td></tr>)}</tbody></table>
                     <div className="sd-sub">Coverage and exclusions</div>
                     <ul className="sd-list">{(d.coverage.exclusions.length ? d.coverage.exclusions : ['no exclusions in this period']).map(x => <li key={x}>{x}</li>)}</ul></div>
             </div>
@@ -287,7 +287,7 @@ export function TraceModal({ page, params, onClose }) {
                 <tbody>{d.methods.map(m => <tr key={m.result}><td>{m.result}</td><td className="sd-flags">{m.method}</td><td>{m.version}</td></tr>)}</tbody></table>
             <div className="sd-sub">Limitations on this page</div>
             <table className="sd-table"><thead><tr><th>Feature</th><th>Status</th><th>Missing / to confirm</th></tr></thead>
-                <tbody>{d.limitations.map(f => <tr key={f.feature}><td>{f.feature}</td><td>{f.status}</td><td className="sd-flags">{f.missing.join('; ') || '—'}</td></tr>)}</tbody></table>
+                <tbody>{d.limitations.map(f => <tr key={f.feature}><td>{f.feature}</td><td>{f.status}</td><td className="sd-flags">{f.missing.join('; ') || '--'}</td></tr>)}</tbody></table>
         </>}
     </DetailsModal>;
 }
@@ -301,11 +301,11 @@ export function EvidenceReportModal({ params, onClose }) {
     const [applied, setApplied] = useState({});
     const q = useApiGet('/analytics/evidence-report', { ...params, ...applied }, [JSON.stringify(params), JSON.stringify(applied)]);
     const d = q.data;
-    const dur = v => (v == null ? '—' : fmtDur(v));
+    const dur = v => (v == null ? '--' : fmtDur(v));
     const k = d?.kpis;
     const body = d && <>
         <div className="sd-head">{d.simulated && <span className="sd-sim">DEMO MODE — SIMULATED DATA — NOT FIELD VALIDATION</span>}
-            <span className="sd-note">{d.rig} · {d.well} · {fmtTime(d.window.start, true)} – {fmtTime(d.window.stop, true)} · data: {d.data.status.label} ({d.data.status.samples} samples, quality {d.data.quality || '—'})</span></div>
+            <span className="sd-note">{d.rig} · {d.well} · {fmtTime(d.window.start, true)} – {fmtTime(d.window.stop, true)} · data: {d.data.status.label} ({d.data.status.samples} samples, quality {d.data.quality || '--'})</span></div>
         <div className="sd-sub">1. Data coverage and validation</div>
         <table className="sd-table sd-kv"><tbody>
             <tr><th>Data status</th><td>{d.data.status.label} — {d.data.status.detail}</td></tr>
@@ -316,7 +316,7 @@ export function EvidenceReportModal({ params, onClose }) {
         <div className="sd-sub">2. Connection performance</div>
         <table className="sd-table"><thead><tr><th>Connections</th><th>Median</th><th>P10</th><th>P90</th><th>Approved target</th><th>Above target</th><th>Excess vs target</th><th>Not counted</th></tr></thead>
             <tbody><tr><td>{k.connections.count}</td><td>{dur(k.connections.median_s)}</td><td>{dur(k.connections.p10_s)}</td><td>{dur(k.connections.p90_s)}</td>
-                <td>{k.connections.target_min ? `${fmt(k.connections.target_min, 1)} min` : 'none'}</td><td>{k.connections.above_target ?? '—'}</td><td>{dur(k.connections.excess_s)}</td><td>{k.connections.excluded}</td></tr></tbody></table>
+                <td>{k.connections.target_min ? `${fmt(k.connections.target_min, 1)} min` : 'none'}</td><td>{k.connections.above_target ?? '--'}</td><td>{dur(k.connections.excess_s)}</td><td>{k.connections.excluded}</td></tr></tbody></table>
         <div className="sd-sub">3. Drilling and trip performance</div>
         <table className="sd-table"><thead><tr><th>Footage</th><th>On-bottom ROP</th><th>Interval ROP</th><th>Drilling time</th><th>Depth resets / rejected steps</th></tr></thead>
             <tbody><tr><td>{fmt(k.drilling.footage_m, 1)} m</td><td>{fmt(k.drilling.on_bottom_rop_mph, 1)} m/hr</td><td>{fmt(k.drilling.interval_rop_mph, 1)} m/hr</td><td>{dur(k.drilling.drilling_s)}</td><td>{k.drilling.depth_resets ?? 0} / {k.drilling.rejected_steps ?? 0}</td></tr></tbody></table>
@@ -333,7 +333,7 @@ export function EvidenceReportModal({ params, onClose }) {
             <table className="sd-table"><thead><tr><th>Comparability check</th><th>Result</th><th>Baseline vs this period</th></tr></thead>
                 <tbody>{d.before_after.checks.map(c => <tr key={c.check}><td>{c.check}</td><td className={c.ok ? '' : 'sd-warn'}>{c.ok ? 'pass' : 'FAIL'}</td><td>{c.detail}</td></tr>)}</tbody></table>
             <table className="sd-table"><thead><tr><th>Change (this period − baseline)</th><th>Value</th></tr></thead>
-                <tbody>{Object.entries(d.before_after.differences).map(([x, v]) => <tr key={x}><td>{({ connection_median_s: 'Connection median (s)', on_bottom_rop_mph: 'On-bottom ROP (m/hr)', trip_in_speed_mph: 'Trip-in speed (m/hr)', trip_out_speed_mph: 'Trip-out speed (m/hr)' })[x] || x}</td><td>{v == null ? '—' : v}</td></tr>)}</tbody></table>
+                <tbody>{Object.entries(d.before_after.differences).map(([x, v]) => <tr key={x}><td>{({ connection_median_s: 'Connection median (s)', on_bottom_rop_mph: 'On-bottom ROP (m/hr)', trip_in_speed_mph: 'Trip-in speed (m/hr)', trip_out_speed_mph: 'Trip-out speed (m/hr)' })[x] || x}</td><td>{v == null ? '--' : v}</td></tr>)}</tbody></table>
             <p className={d.before_after.comparable ? 'sd-muted' : 'sd-warn'}>{d.before_after.note}</p></>}
         <div className="sd-sub">6. Deployment requirements and known limitations</div>
         <ul className="sd-list">{d.deployment.map(x => <li key={x}>{x}</li>)}</ul>

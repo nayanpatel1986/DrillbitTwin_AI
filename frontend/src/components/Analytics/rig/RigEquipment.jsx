@@ -35,7 +35,7 @@ export default function RigEquipment() {
                         <tbody>{keys.filter(k => tags[k]).map(k => { const t = tags[k]; return <tr key={k}>
                             <td>{t.label}</td><td><Badge tone={STATUS_TONE[t.status]}>{t.status}</Badge></td>
                             <td>{t.availability_pct == null ? '--' : `${fmt(t.availability_pct, 1)} %`}</td><td>{t.last_t ? fmtTime(t.last_t, true) : '--'}</td>
-                            <td className="ra-evidence">{[t.flatline ? 'constant value – possible frozen sensor' : null, t.longest_gap_s > 300 ? `longest gap ${fmtDur(t.longest_gap_s)}` : null, t.unit === 'raw' ? 'units unverified' : null].filter(Boolean).join('; ') || '—'}</td>
+                            <td className="ra-evidence">{[t.flatline ? 'constant value – possible frozen sensor' : null, t.longest_gap_s > 300 ? `longest gap ${fmtDur(t.longest_gap_s)}` : null, t.unit === 'raw' ? 'units unverified' : null].filter(Boolean).join('; ') || '--'}</td>
                         </tr>; })}</tbody></table></div>
                 </Card>)}
             </div>

@@ -331,8 +331,8 @@ function Sensors({ data, u }) {
         {modal === 'cal' && <CalibrationModal sensors={phys} canEdit={canEdit} simulated={data.source?.simulated} onClose={() => setModal(null)} />}
         {modal === 'cfg' && <Modal title="Sensor configuration" onClose={() => setModal(null)}>
             <p>Register addresses, scaling, units and ranges are configured in <b>Settings › Modbus Configuration</b> (administrators). Analytics never writes configuration or values to the PLC.</p>
-            <p>Health rules (expected interval, stale, stuck and spike thresholds, tolerances) are in <b>Configure › Thresholds</b>.</p>
-            <div className="ra-actions"><button type="button" onClick={() => navigate('/users')}>Open Modbus configuration</button><button type="button" onClick={() => navigate('/analytics/configuration?tab=Thresholds')}>Open health thresholds</button></div>
+            <p>Health rules (expected interval, stale, stuck and spike thresholds, tolerances) are in <b>Configure › Detection rules</b>.</p>
+            <div className="ra-actions"><button type="button" onClick={() => navigate('/users')}>Open Modbus configuration</button><button type="button" onClick={() => navigate('/analytics/configuration?tab=Detection+rules')}>Open health thresholds</button></div>
         </Modal>}
         {modal === 'map' && <Modal title="Sensor mapping (tag → device, register, analytics role)" onClose={() => setModal(null)}>
             <div className="ds-table-wrap"><table className="pi-table"><thead><tr><th>Tag</th><th>Name / role</th><th>Device</th><th>Protocol</th><th>Address</th><th>Unit</th><th>Range</th><th>Analytics signal</th></tr></thead><tbody>
@@ -456,11 +456,11 @@ function Models({ data, u }) {
                     <button type="button" onClick={() => setModal('retrain')}><RefreshCw size={15} /> Retrain Model</button>
                     <button type="button" onClick={() => setModal('details')}><FileText size={15} /> View Model Details</button>
                     <button type="button" onClick={() => setModal('compare')}><GitCompare size={15} /> Compare Models</button>
-                    <button type="button" onClick={() => navigate('/analytics/configuration?tab=Thresholds')}><Settings size={15} /> Model Configuration</button>
+                    <button type="button" onClick={() => navigate('/analytics/configuration?tab=Detection+rules')}><Settings size={15} /> Model Configuration</button>
                 </div>
             </Panel>
         </div>
-        {modal === 'retrain' && <Modal title="Retrain model" onClose={() => setModal(null)}><p>Retraining is not available: the implemented models are physics- or rule-based (hydraulics, torque &amp; drag, operation classifier, anomaly detector, trend extrapolation) and have no trained parameters. Their settings are reviewed and approved in Configure › Thresholds. No model is replaced automatically.</p></Modal>}
+        {modal === 'retrain' && <Modal title="Retrain model" onClose={() => setModal(null)}><p>Retraining is not available: the implemented models are physics- or rule-based (hydraulics, torque &amp; drag, operation classifier, anomaly detector, trend extrapolation) and have no trained parameters. Their settings are reviewed and approved in Configure › Detection rules. No model is replaced automatically.</p></Modal>}
         {modal === 'details' && <Modal title="Model details (model cards)" onClose={() => setModal(null)}>
             {ms.map(m => <div key={m.id} className="hl-card"><h4>{m.name} <small>{m.version}</small></h4><dl>
                 <dt>Type</dt><dd>{m.type}</dd><dt>Purpose</dt><dd>{m.purpose}</dd><dt>Method</dt><dd>{m.method}</dd><dt>Inputs</dt><dd>{m.inputs.join(', ')}</dd>

@@ -15,7 +15,7 @@ import { ConnectionLogModal, DetailsButton, TripSheetModal } from './sheetsDetai
 
 const REF_W = 1124;
 export const U = n => `calc(var(--u) * ${n}px)`;
-export const C = { blue: '#1e90ff', cyan: '#22d3ee', green: '#22e07a', yellow: '#facc15', red: '#f43f5e', orange: '#fb923c', purple: '#a855f7', teal: '#2dd4bf', slate: '#94a3b8' };
+export const C = { blue: '#1e90ff', cyan: '#22d3ee', green: '#34d399', yellow: '#fbbf24', red: '#f87171', orange: '#fb923c', purple: '#a855f7', teal: '#2dd4bf', slate: '#94a3b8' };
 const GRID = 'rgba(120, 160, 210, 0.14)';
 const AXIS = '#9fb3c8';
 const TIP = { backgroundColor: '#061325', border: '1px solid #1f6fb5', borderRadius: 4, fontSize: 11, padding: '4px 8px' };
@@ -231,7 +231,7 @@ function Connection({ data, ds, rows, latest, tqf, u, domain, span, cfg }) {
                     <div className="ds-phase-strip">{c.latest_breakdown.map((p, i) => <i key={p.key} style={{ flex: Math.max(p.s, 1), background: COLORS[i % 5] }} title={`${p.label}: ${mmss(p.s)}`} />)}</div>
                     <div className="ds-phase-labels">{c.latest_breakdown.map(p => <div key={p.key} style={{ flex: Math.max(p.s, 1) }}><span>{p.label}</span><b>{mmss(p.s)}</b></div>)}</div>
                     <p className="ds-note">Make-up / spin / break-out need tong or iron-roughneck signals; not measured.</p>
-                </div> : <NA>Connection phases need slips status codes or a hook-load slips threshold (Configure › Thresholds).</NA>}
+                </div> : <NA>Connection phases need slips status codes or a hook-load slips threshold (Configure › Ratings &amp; sensors).</NA>}
             </Panel>
         </div>
         <div className="ds-row" style={{ gridTemplateColumns: '0.98fr 1.02fr', height: U(180) }}>
@@ -242,7 +242,7 @@ function Connection({ data, ds, rows, latest, tqf, u, domain, span, cfg }) {
             <Panel title="Torque Trend">
                 {tqf ? <TimeChart rows={rows} domain={domain} span={span} u={u} yLeft={{ label: 'Torque (kNm)' }}
                     refs={isNum(cfg.torque_limit_knm) ? [{ y: cfg.torque_limit_knm, label: 'Limit', color: C.red }] : []}
-                    lines={[{ key: 'torque_k', name: 'Torque (kNm)', color: C.yellow }]} /> : <NA>Torque unit not configured (Configure › Thresholds); torque is not scaled or shown.</NA>}
+                    lines={[{ key: 'torque_k', name: 'Torque (kNm)', color: C.yellow }]} /> : <NA>Torque unit not configured (Configure › Ratings &amp; sensors); torque is not scaled or shown.</NA>}
             </Panel>
         </div>
         <div className="ds-row" style={{ gridTemplateColumns: '0.98fr 1.02fr', height: U(153) }}>
@@ -340,7 +340,7 @@ function Trip({ ds, rows, latest, u, domain, span, cfg }) {
         </div>
         <div className="ds-row" style={{ gridTemplateColumns: '1.15fr 1.15fr 1fr', height: U(131) }}>
             <Panel title="Trip Events (Latest)">
-                <Table head={['Time', 'Depth (m)', 'Event', 'Remarks']} rows={(tr.events || []).slice(0, 12).map(e => [fmtTime(e.t), fmt(e.md, 0), e.event, e.remarks || '—'])} empty="No trip events in the selected period." />
+                <Table head={['Time', 'Depth (m)', 'Event', 'Remarks']} rows={(tr.events || []).slice(0, 12).map(e => [fmtTime(e.t), fmt(e.md, 0), e.event, e.remarks || '--'])} empty="No trip events in the selected period." />
             </Panel>
             <Panel title="Standpipe Pressure Trend">
                 <TimeChart rows={rows} domain={domain} span={span} u={u} yLeft={{ label: 'Pressure (bar)' }} digits={0}
@@ -630,7 +630,7 @@ function BhaPage({ ds, rows, latest, tqf, u, domain, span, data }) {
             <Panel title="Torque Trend" sub="(surface)">{tqf ? <TimeChart rows={rows} domain={domain} span={span} u={u} pad={0.22} lines={[{ key: 'torque_k', name: 'Torque (kNm)', color: C.yellow }]} /> : <NA>Torque unit not configured.</NA>}</Panel>
             <Panel title="RPM Trend"><TimeChart rows={rows} domain={domain} span={span} u={u} pad={0.22} digits={0} lines={[{ key: 'rpm', name: 'Rotary RPM (rpm)', color: C.cyan }]} /></Panel>
             <Panel title="BHA Events (Latest)">
-                <Table head={['Time', 'Depth (m)', 'Event', 'Remarks']} rows={(b.events || []).slice(0, 12).map(e => [fmtTime(e.t), fmt(e.md, 0), e.event, e.remarks || '—'])} />
+                <Table head={['Time', 'Depth (m)', 'Event', 'Remarks']} rows={(b.events || []).slice(0, 12).map(e => [fmtTime(e.t), fmt(e.md, 0), e.event, e.remarks || '--'])} />
             </Panel>
         </div>
         <div className="ds-row" style={{ gridTemplateColumns: '0.86fr 1fr', height: U(82) }}>

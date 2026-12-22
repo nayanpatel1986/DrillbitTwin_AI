@@ -12,6 +12,8 @@ import TwinstopSettingsModal from '../components/TwinstopSettingsModal';
 import { useRigHooter } from '../plcWrite';
 import { playAlarmTone } from '../alarmTone';
 import ParameterSettingsModal, { getAlarmColorClass } from '../components/ParameterSettingsModal';
+import { AlarmTag } from '../components/StatusDisplay';
+import { alarmLevel } from '../display';
 import NumericKeypad from '../components/NumericKeypad';
 import { canAccessCalibration, getStoredRole, isViewer } from '../auth';
 import 'react-grid-layout/css/styles.css';
@@ -835,15 +837,8 @@ export default function ViewerTwin() {
             } 
         })();
         if (!cfg) return acc;
-        let severity = null;
-        if (value >= cfg.highHigh && !['rap'].includes(paramKey))    severity = 'HH';
-        else if (value >= cfg.high && !['rap'].includes(paramKey))   severity = 'H';
-        // LOW-side alarms: skip when value is exactly 0 G this means the sensor
-        // is offline / no signal received. A genuine 0 reading is indistinguishable
-        // from "no data" at this layer, so we suppress to avoid false alarms.
-        // Also bypass low alarms for gas, WOH, HookLoad, and WOB monitoring parameters.
-        else if (value !== 0 && value <= cfg.lowLow && !['LELGasSS', 'LELGasBN', 'H2SGasSS', 'H2SGasBN', 'WOB'].includes(paramKey)) severity = 'LL';
-        else if (value !== 0 && value <= cfg.low && !['LELGasSS', 'LELGasBN', 'H2SGasSS', 'H2SGasBN', 'WOB'].includes(paramKey))    severity = 'L';
+        // An exact 0 raises no low alarm: it cannot be told apart from an offline sensor here (see alarmLevel).
+        const severity = alarmLevel(value, cfg, paramKey);
         if (severity) acc.push({ paramKey, label, value, severity });
         return acc;
     }, []);
@@ -950,10 +945,7 @@ export default function ViewerTwin() {
                         {/* Demo Mode Button Removed */}
                         {wohAlarm && (
                             <div className="absolute top-1.5 inset-x-0 z-30 flex flex-col items-center pointer-events-none px-2">
-                                <div className={`${wohAlarm.severity === 'HH' ? 'bg-red-600 border border-red-500 text-white' : 'bg-amber-500 border border-amber-400 text-black'} font-black text-[8px] px-2.5 py-0.5 rounded shadow tracking-wider animate-pulse flex items-center gap-1`}>
-                                    <span className={`w-1.5 h-1.5 rounded-full ${wohAlarm.severity === 'HH' ? 'bg-white' : 'bg-black'} animate-ping`} />
-                                    HOOK LOAD {wohAlarm.severity === 'HH' ? 'HIGH HIGH ALARM' : 'HIGH ALARM'}
-                                </div>
+                                <AlarmTag critical={wohAlarm.severity === 'HH'} size="sm">HOOK LOAD {wohAlarm.severity === 'HH' ? 'HIGH HIGH ALARM' : 'HIGH ALARM'}</AlarmTag>
                             </div>
                         )}
                         <div className="w-full flex-1 min-h-0 flex items-center justify-center px-0 pt-0 pb-0">
@@ -996,7 +988,7 @@ export default function ViewerTwin() {
                     const displayValue = valueInUnit(stat.key, value, stat.unit);
                     const displayMax = valueInUnit(stat.key, tankCfg.scaleMax || stat.defaultMax, stat.unit);
                     const label = stat.name || stat.label;
-                    const alarmClass = getAlarmColorClass(value, stat.key, stat.color);
+                    const alarmClass = getAlarmColorClass(value, stat.key, 'text-white');
 
                     return (
                         <div key={stat.key}
@@ -1034,15 +1026,7 @@ export default function ViewerTwin() {
                                     const cleanLabel = alarm.paramKey === 'LELGasSS' ? 'LEL SS' : 'LEL BN';
                                     const isHighHigh = alarm.severity === 'HH';
                                     const alarmText = `${cleanLabel} ${isHighHigh ? 'HIGH HIGH ALARM' : 'HIGH ALARM'}`;
-                                    const bgColor = isHighHigh ? 'bg-red-600 border border-red-500 text-white' : 'bg-amber-500 border border-amber-400 text-black';
-                                    const dotColor = isHighHigh ? 'bg-white' : 'bg-black';
-
-                                    return (
-                                        <div key={idx} className={`${bgColor} font-black text-[8px] px-2.5 py-0.5 rounded shadow tracking-wider animate-pulse flex items-center gap-1`}>
-                                            <span className={`w-1.5 h-1.5 rounded-full ${dotColor} animate-ping`} />
-                                            {alarmText}
-                                        </div>
-                                    );
+                                    return <AlarmTag key={idx} critical={isHighHigh} size="sm">{alarmText}</AlarmTag>;
                                 })}
                             </div>
                         )}
@@ -1054,15 +1038,7 @@ export default function ViewerTwin() {
                                     const cleanLabel = alarm.paramKey === 'H2SGasSS' ? 'H2S SS' : 'H2S BN';
                                     const isHighHigh = alarm.severity === 'HH';
                                     const alarmText = `${cleanLabel} ${isHighHigh ? 'HIGH HIGH ALARM' : 'HIGH ALARM'}`;
-                                    const bgColor = isHighHigh ? 'bg-red-600 border border-red-500 text-white' : 'bg-amber-500 border border-amber-400 text-black';
-                                    const dotColor = isHighHigh ? 'bg-white' : 'bg-black';
-
-                                    return (
-                                        <div key={idx} className={`${bgColor} font-black text-[8px] px-2.5 py-0.5 rounded shadow tracking-wider animate-pulse flex items-center gap-1`}>
-                                            <span className={`w-1.5 h-1.5 rounded-full ${dotColor} animate-ping`} />
-                                            {alarmText}
-                                        </div>
-                                    );
+                                    return <AlarmTag key={idx} critical={isHighHigh} size="sm">{alarmText}</AlarmTag>;
                                 })}
                             </div>
                         )}
@@ -1147,9 +1123,9 @@ export default function ViewerTwin() {
                     const toneClass = isSlipIn
                         ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-400'
                         : isSlipOut
-                            ? 'border-amber-500/25 bg-amber-500/10 text-amber-400'
+                            ? 'border-sky-500/25 bg-sky-500/10 text-sky-400'
                             : 'border-white/10 bg-white/5 text-gray-400';
-                    const dotClass = isSlipIn ? 'bg-emerald-400' : isSlipOut ? 'bg-amber-400' : 'bg-gray-500';
+                    const dotClass = isSlipIn ? 'bg-emerald-400' : isSlipOut ? 'bg-sky-400' : 'bg-gray-500';
 
                     return (
                         <div className="w-full h-full flex flex-col transition-colors group relative">
@@ -1162,44 +1138,19 @@ export default function ViewerTwin() {
                                 <div className="absolute inset-0 z-30 flex flex-col justify-between items-center pointer-events-none py-10 px-4">
                                     {/* Top Crown Alarms */}
                                     <div className="flex flex-col items-center gap-1.5 w-full">
-                                        {isCrownSaverOn && (
-                                            <div className="bg-red-600/90 border border-red-500 text-white font-black text-[10px] px-3 py-1.5 rounded-lg shadow-lg tracking-widest animate-pulse flex items-center gap-1.5 backdrop-blur-sm whitespace-nowrap">
-                                                <span className="w-2 h-2 rounded-full bg-white animate-ping" />
-                                                CROWN SAVER ON
-                                            </div>
-                                        )}
-                                        {isCrownAlarm && (
-                                            <div className="bg-amber-500 border border-amber-400 text-black font-black text-[10px] px-3 py-1.5 rounded-lg shadow-lg tracking-widest animate-pulse flex items-center gap-1.5 backdrop-blur-sm whitespace-nowrap">
-                                                <span className="w-2 h-2 rounded-full bg-black animate-ping" />
-                                                CROWN ALARM
-                                            </div>
-                                        )}
+                                        {isCrownSaverOn && <AlarmTag critical>CROWN SAVER ON</AlarmTag>}
+                                        {isCrownAlarm && <AlarmTag>CROWN ALARM</AlarmTag>}
                                     </div>
 
                                     {/* Middle Air Pressure Alarms */}
                                     <div className="flex flex-col items-center gap-1.5 w-full">
-                                        {isAirPressureLow && (
-                                            <div className="bg-red-600/90 border border-red-500 text-white font-black text-[10px] px-3 py-1.5 rounded-lg shadow-lg tracking-widest animate-pulse flex items-center gap-1.5 backdrop-blur-sm whitespace-nowrap">
-                                                <span className="w-2 h-2 rounded-full bg-white animate-ping" />
-                                                AIR PRESSURE LOW
-                                            </div>
-                                        )}
+                                        {isAirPressureLow && <AlarmTag critical>AIR PRESSURE LOW</AlarmTag>}
                                     </div>
 
                                     {/* Bottom Floor Alarms */}
                                     <div className="flex flex-col items-center gap-1.5 w-full">
-                                        {isFloorSaverOn && (
-                                            <div className="bg-red-600/90 border border-red-500 text-white font-black text-[10px] px-3 py-1.5 rounded-lg shadow-lg tracking-widest animate-pulse flex items-center gap-1.5 backdrop-blur-sm whitespace-nowrap">
-                                                <span className="w-2 h-2 rounded-full bg-white animate-ping" />
-                                                FLOOR SAVER ON
-                                            </div>
-                                        )}
-                                        {isFloorAlarm && (
-                                            <div className="bg-amber-500 border border-amber-400 text-black font-black text-[10px] px-3 py-1.5 rounded-lg shadow-lg tracking-widest animate-pulse flex items-center gap-1.5 backdrop-blur-sm whitespace-nowrap">
-                                                <span className="w-2 h-2 rounded-full bg-black animate-ping" />
-                                                FLOOR ALARM
-                                            </div>
-                                        )}
+                                        {isFloorSaverOn && <AlarmTag critical>FLOOR SAVER ON</AlarmTag>}
+                                        {isFloorAlarm && <AlarmTag>FLOOR ALARM</AlarmTag>}
                                     </div>
                                 </div>
 
@@ -1300,7 +1251,7 @@ export default function ViewerTwin() {
                                 </div>
                                 <div className="min-w-0 rounded-xl border border-sky-500/25 bg-sky-500/10 flex items-center justify-center gap-1 px-1 py-1 shadow-inner">
                                     <span className="text-[9px] text-gray-400 font-black uppercase">ROP:</span>
-                                    <span className="text-base leading-tight font-black tabular-nums text-sky-400">{formatReading(valueInUnit('ROP', data.ROP ?? null, 'm/hr'), 1)} <span className="text-[9px] font-bold">{selectedUnit('ROP', 'm/hr')}</span></span>
+                                    <span className="text-base leading-tight font-black tabular-nums text-white">{formatReading(valueInUnit('ROP', data.ROP ?? null, 'm/hr'), 1)} <span className="text-[9px] font-bold">{selectedUnit('ROP', 'm/hr')}</span></span>
                                 </div>
                             </div>
                         </div>
@@ -1350,9 +1301,9 @@ export default function ViewerTwin() {
                          {/* ROP */}
                          <div className="bg-slate-800/30 flex flex-col items-center justify-center rounded-xl border border-white/5 p-1 sm:p-2 hover:bg-white/5 transition-colors relative overflow-hidden">
                              {activeUnitMenu === 'ROP' && <UnitMenu sourceUnit="m/hr" value={selectedUnit('ROP', 'm/hr')} onChange={unit => updateDisplayUnit('ROP', unit)} onClose={() => setActiveUnitMenu(null)} />}
-                             <span className="text-[9px] sm:text-[10px] text-[#4ade80] opacity-80 font-black uppercase tracking-wider mb-1 text-center leading-tight">ROP</span>
+                             <span className="text-[9px] sm:text-[10px] text-slate-400 font-black uppercase tracking-wider mb-1 text-center leading-tight">ROP</span>
                              <div className="flex items-baseline gap-1">
-                                 <span className="text-xl sm:text-2xl font-black text-[#4ade80] font-sans tabular-nums leading-none drop-shadow-md">
+                                 <span className="text-xl sm:text-2xl font-black text-white font-sans tabular-nums leading-none drop-shadow-md">
                                      {formatReading(valueInUnit('ROP', data.ROP ?? null, 'm/hr'), 2)}
                                  </span>
                                  <button type="button" onClick={() => setActiveUnitMenu('ROP')} className="cursor-pointer text-[8px] sm:text-[10px] font-bold uppercase text-cyan-300 hover:text-white">{selectedUnit('ROP', 'm/hr')}</button>
@@ -1412,11 +1363,11 @@ export default function ViewerTwin() {
                             <div className="grid grid-cols-2 mt-1.5 pt-1.5 border-t border-white/10 text-center">
                                 <div className="border-r border-white/5">
                                     <div className="text-xs font-black uppercase tracking-widest text-gray-400">TOTAL STROKES</div>
-                                    <div className="text-2xl font-black tabular-nums text-emerald-400">{formatReading(data.TotalStrokes, 0)}</div>
+                                    <div className="text-2xl font-black tabular-nums text-white">{formatReading(data.TotalStrokes, 0)}</div>
                                 </div>
                                 <div>
                                     <div className="text-xs font-black uppercase tracking-widest text-gray-400">TOTAL SPM</div>
-                                    <div className="text-2xl font-black tabular-nums text-emerald-400">{formatReading(totalSpmVal, 0)}</div>
+                                    <div className="text-2xl font-black tabular-nums text-white">{formatReading(totalSpmVal, 0)}</div>
                                 </div>
                             </div>
                         </div>

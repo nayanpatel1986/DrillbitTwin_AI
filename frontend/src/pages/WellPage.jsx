@@ -646,7 +646,7 @@ export default function WellPage() {
                       activeWell.field,
                     ]
                       .filter(Boolean)
-                      .join("  •  ") || "—"}
+                      .join("  •  ") || "--"}
                   </Typography>
                 </Box>
                 {canWrite && (

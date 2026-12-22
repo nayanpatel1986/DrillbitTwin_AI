@@ -16,8 +16,8 @@
 .sd-trips { margin-bottom: 6px; }
 .sd-note { color: #a9c3de; flex: 1; }
 .sd-muted { color: #8aa4c0; }
-.sd-warn { color: #fbbf24; }
-.sd-watch { color: #fbbf24; font-weight: 700; } .sd-alert { color: #f87171; font-weight: 700; }
+.sd-warn { color: var(--st-warn); }
+.sd-watch { color: var(--st-warn); font-weight: 700; } .sd-alert { color: var(--st-alarm); font-weight: 700; }
 .sd-grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-bottom: 8px; }
 .sd-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .sd-table th, .sd-table td { border-bottom: 1px solid #143a60; padding: 3px 6px; text-align: right; white-space: nowrap; }
@@ -35,7 +35,7 @@
 .sd-method { color: #8aa4c0; font-size: 11.5px; margin-top: 8px; }
 .sd-hist { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 120px; padding-bottom: 14px; border-bottom: 1px solid #1e4b7a; }
 .sd-hist > div { flex: 1; background: #2f80c9; min-height: 1px; }
-.sd-hist > div.is-mark { background: #fbbf24; }
+.sd-hist > div.is-mark { background: var(--st-warn); }
 .sd-hist-ax { position: absolute; bottom: -2px; left: 0; font-size: 10.5px; color: #8aa4c0; } .sd-hist-ax.is-r { left: auto; right: 0; }
 .sd-svg { width: 100%; height: auto; display: block; background: #061629; border: 1px solid #143a60; margin: 4px 0; }
 .sd-svg .sd-line { fill: none; stroke: #38bdf8; stroke-width: 1.6; vector-effect: non-scaling-stroke; }

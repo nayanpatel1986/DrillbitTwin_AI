@@ -28,14 +28,14 @@
 .ask-input button { background: #0f4c8a; border: 1px solid #2f86d6; color: #e2ecf7; border-radius: 4px; padding: 0 10px; cursor: pointer; }
 .ask-input button:disabled { opacity: .5; cursor: default; }
 @media print { .ask-panel { display: none; } }
-.ask-status.is-limited { color: #fbbf24; }
+.ask-status.is-limited { color: var(--st-warn); }
 .ask-link { background: none; border: 0; color: #7cc4ff; cursor: pointer; padding: 0 0 0 8px; font-size: 11px; text-decoration: underline; }
 .ask-meta { color: #6f93b8; font-size: 10.5px; margin-top: 4px; }
 .ask-cite { margin: 4px 0; font-size: 11.5px; } .ask-cite summary { cursor: pointer; color: #9fc3e6; }
 .ask-cite blockquote { margin: 4px 0; padding: 4px 8px; border-left: 3px solid #1e6fb5; background: #061529; display: flex; flex-direction: column; gap: 2px; white-space: pre-wrap; }
 .ask-chart-plot { position: relative; cursor: crosshair; }
 .ask-cursor { stroke: #9fc3e6; stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
-.ask-dot { fill: #fbbf24; stroke: #061529; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.ask-dot { fill: var(--st-warn); stroke: #061529; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .ask-tip { position: absolute; top: 4px; transform: translateX(8px); background: #0a2240; border: 1px solid #2f86d6; border-radius: 4px;
   padding: 3px 7px; font-size: 11px; white-space: nowrap; pointer-events: none; display: flex; flex-direction: column; color: #e2ecf7; z-index: 2; }
 .ask-tip.is-left { transform: translateX(calc(-100% - 8px)); }

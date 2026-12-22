@@ -203,7 +203,7 @@ function ConfigSummary({ data }) {
 // ---------------------------------------------------------------- sensor plausibility warnings (display only, live data)
 const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 // Sensor plausibility warnings. Each rule runs only when its approved values are entered in
-// Configure › Thresholds › Sensor warnings (nothing is assumed). Live values from the realtime feed (WOB / hook load t, flow L/min).
+// Configure › Detection rules › Sensor warnings (nothing is assumed). Live values from the realtime feed (WOB / hook load t, flow L/min).
 function useSensorWarnings() {
     const { data } = useRealtimeData();
     const cq = useApiGet('/analytics/config', {}, []);

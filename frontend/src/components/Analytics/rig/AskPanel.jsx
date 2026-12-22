@@ -37,7 +37,7 @@ function Spark({ points, unit }) {
     </div>;
 }
 
-const fmtV = v => (v == null ? '—' : Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1));
+const fmtV = v => (v == null ? '--' : Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1));
 
 // Several signals on ONE chart. Each line uses its own scale (units differ); the legend shows each scale, hover shows all values.
 function MultiSpark({ series }) {
@@ -83,7 +83,7 @@ function Block({ b }) {
     if (b.type === 'table') {
         if (!b.rows.length) return null;
         return <div className="ask-scroll"><table className="ask-table"><thead><tr>{b.columns.map(c => <th key={c}>{c}</th>)}</tr></thead>
-            <tbody>{b.rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{(b.time_cols || []).includes(j) ? fmtTime(c, true) : (c ?? '—')}</td>)}</tr>)}</tbody></table></div>;
+            <tbody>{b.rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{(b.time_cols || []).includes(j) ? fmtTime(c, true) : (c ?? '--')}</td>)}</tr>)}</tbody></table></div>;
     }
     return null;
 }
@@ -113,7 +113,7 @@ function Evidence({ ev }) {
         {(ev.rig || ev.well) && <><dt>Rig / well</dt><dd>{[ev.rig, ev.well].filter(Boolean).join(' · ')}</dd></>}
         {ev.start != null && <><dt>Period</dt><dd>{fmtTime(ev.start, true)} – {fmtTime(ev.stop, true)}{ev.timezone ? ` (rig time zone ${ev.timezone})` : ''}</dd></>}
         {ev.units && <><dt>Units</dt><dd>{ev.units}</dd></>}
-        <dt>Freshness</dt><dd>{ev.last_sample_t ? `last sample ${fmtTime(ev.last_sample_t, true)}` : '—'}</dd>
+        <dt>Freshness</dt><dd>{ev.last_sample_t ? `last sample ${fmtTime(ev.last_sample_t, true)}` : '--'}</dd>
         {ev.coverage && <><dt>Coverage</dt><dd>{ev.coverage}</dd></>}
     </dl>;
 }

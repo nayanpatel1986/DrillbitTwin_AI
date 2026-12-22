@@ -735,9 +735,9 @@ function DgbSavingsView({ result, variables, doc, demoMode }) {
             <section className="dgb-panel"><h2>Calculation Notes</h2><div className="dgb-notes">
                 <p>Gross diesel cost avoided excludes gas purchase cost.</p>
                 <p>CO₂ avoided is an estimate using configured emission factors.</p>
-                <p>Factors: gas {factor('gas_energy_kWh_per_m3') ?? '—'} kWh/m³; diesel {factor('diesel_kWh_per_L') ?? '—'} kWh/L;
-                    diesel price ₹{factor('dieselCost_per_L') ?? '—'}/L; diesel CO₂ {factor('dieselCO2_kg_per_L') ?? '—'} kg/L;
-                    gas CO₂ {factor('gasCO2_kg_per_m3') ?? '—'} kg/m³.</p>
+                <p>Factors: gas {factor('gas_energy_kWh_per_m3') ?? '--'} kWh/m³; diesel {factor('diesel_kWh_per_L') ?? '--'} kWh/L;
+                    diesel price ₹{factor('dieselCost_per_L') ?? '--'}/L; diesel CO₂ {factor('dieselCO2_kg_per_L') ?? '--'} kg/L;
+                    gas CO₂ {factor('gasCO2_kg_per_m3') ?? '--'} kg/m³.</p>
                 {!demoMode && <p>Fuel counters and historian units require commissioning verification.</p>}
             </div></section>
         </div>

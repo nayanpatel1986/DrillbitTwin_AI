@@ -1,12 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import RigShell, { Badge, Card, Empty } from './RigShell';
 import { apiErr, apiPost, apiPut, api, changeMode, downloadTemplate, restartDemo, useApiGet, useEffective, useRigAnalytics } from './rigApi';
 import { NPT_REASONS } from './RigNpt';
-import { RIG_TARGET_FIELDS } from '../rigAnalyticsConfig';
+import { RigSettings, WellSettings, saveConfigPart } from './ConfigSettings';
+import { DEFAULT_TAB, TAB_GROUPS, groupOf, resolveTab } from './configFields';
 import { STATUS_TONE, fmt, fmtDate, fmtTime, isNum } from './format';
 import QuickSetup from './QuickSetup';
-
-const SUBTABS = ['Quick setup', 'Data source', 'Rig profile', 'Thresholds', 'Well programme', 'Well management', 'Records', 'Offset wells', 'Requirements'];
+import AlertSettings from './AlertSettings';
 
 // ------------------------------------------------------------------ data source
 function DataSource() {
@@ -33,7 +34,6 @@ function DataSource() {
                 {msg && <span>{msg}</span>}
             </div> : <p className="ra-foot">Only an administrator can change the data source.</p>}
         </Card>
-        <UnitVerification />
         <LocalModelCard />
         <Card title="What demo mode contains">
             <ul className="ra-list">
@@ -75,182 +75,6 @@ function RigProfile() {
         {!ro && <div className="ra-actions"><button type="submit" className="is-primary">Save rig profile</button>{msg && <span>{msg}</span>}</div>}
         {(q.data?.revisions || []).length > 0 && <p className="ra-foot">Revisions: {q.data.revisions.map(r => `r${r.revision} (${r.status}, ${fmtDate(r.effective_from)})`).join(' · ')}</p>}
     </Card></form>;
-}
-
-// ------------------------------------------------------------------ thresholds (per rig, revisioned)
-const GROUPS = [
-    ['State detection', [['on_bottom_enter_m', 'On bottom when bit is within', 'm'], ['on_bottom_exit_m', 'Off bottom when bit is more than', 'm'],
-        ['wob_on', 'WOB on above', 't'], ['wob_off', 'WOB off below', 't'], ['rpm_on', 'Rotating above', 'rpm'], ['rpm_off', 'Not rotating below', 'rpm'],
-        ['spm_on', 'Pumping above', 'spm'], ['spm_off', 'Pumps off below', 'spm'], ['flow_on', 'Flow on above', 'gpm'], ['flow_off', 'Flow off below', 'gpm'],
-        ['spp_on', 'Pressure on above', 'psi'], ['spp_off', 'Pressure off below', 'psi'], ['bit_move_mpm', 'Bit moving above', 'm/min'],
-        ['bit_move_off_mpm', 'Bit stopped below', 'm/min'], ['state_hold_s', 'Hold state through a missing reading for', 's'],
-        ['bit_below_hole_tol_m', 'Bit deeper than hole depth = invalid beyond', 'm'], ['bit_stuck_s', 'Bit depth frozen if constant (block moving, out of slips) for', 's'],
-        ['min_state_s', 'Minimum state duration', 's'], ['gap_s', 'Data gap after', 's'], ['kpi_min_classified_pct', 'Efficiency KPIs need classified time of at least', '% of period']]],
-    ['Sensor warnings (shown on Rig Analytics pages; off until approved values are entered)', [['warn_wob_over_hookload_t', 'Warn when WOB exceeds hook load by more than', 't (e.g. 2)'],
-        ['warn_wob_offbottom_t', 'Warn when WOB is above', 't (e.g. 5) ...'], ['warn_wob_offbottom_m', '... with the bit off bottom more than', 'm (e.g. 3)'],
-        ['warn_return_zero_flow_lpm', 'Warn when return flow is 0 % while flow in is above', 'L/min (e.g. 500)'], ['warn_return_zero_s', '... for at least', 's (e.g. 120)']]],
-    ['Connections', [['connection_target_min', 'Approved connection target', 'min'], ['connection_min_s', 'Shortest connection', 's'], ['connection_max_s', 'Longest connection', 's'],
-        ['connection_max_offbottom_m', 'Max bit lift during connection', 'm'], ['slips_hookload_t', 'In slips when hook load below (optional)', 't']]],
-    ['Trips', [['trip_offbottom_m', 'Trip when bit more than', 'm off bottom'], ['trip_min_s', 'Minimum trip duration', 's'], ['stand_length_m', 'Stand length', 'm'], ['long_stationary_s', 'Exclude stationary periods longer than', 's']]],
-    ['Depth, ROP & MSE', [['max_rop_mph', 'Reject depth steps faster than', 'm/hr'], ['depth_reset_m', 'Depth reset when it drops by', 'm'], ['rop_bin_m', 'ROP vs depth interval', 'm'], ['bit_diameter_in', 'Fallback bit diameter (if no bit record)', 'in']]],
-    ['Trip sheet & pump-stop flowback', [['trip_dev_watch_m3', 'Trip sheet: cumulative deviation — watch', 'm3'], ['trip_dev_alert_m3', 'Trip sheet: cumulative deviation — alert', 'm3'],
-        ['trip_tank_step_m3', 'Trip-tank step treated as refill / transfer', 'm3'], ['flowback_window_min', 'Flowback comparison window', 'min'], ['flowback_min_events', 'Comparable events needed for an envelope', 'events']]],
-    ['Surveys', [['vs_azimuth_deg', 'Vertical-section azimuth (used when no wellbore record sets it)', 'deg']]],
-    ['Mud volume', [['volume_window_min', 'Volume change window', 'min'], ['volume_change_m3', 'Indicator when change exceeds', 'm3']]],
-    ['Hole cleaning & wellbore limits', [['cuttings_ds_in', 'Cuttings size (equivalent diameter)', 'in'], ['cuttings_sg', 'Cuttings density', 'sg'],
-        ['av_min_mps', 'Minimum open-hole annular velocity', 'm/s'], ['cuttings_max_pct', 'Maximum cuttings concentration', '%'],
-        ['frac_margin_min_sg', 'Minimum margin ECD to fracture gradient', 'sg'], ['overbalance_min_sg', 'Minimum overbalance MW to pore pressure', 'sg'],
-        ['spp_change_max_pct', 'SPP change at steady flow (30 min)', '%'], ['torque_change_max_pct', 'Torque change while rotating (30 min)', '%'], ['drag_max_t', 'Maximum drag (pick-up minus rotating off bottom)', 't']]],
-    ['Drillstring limits & torque/drag model', [['torque_limit_knm', 'Surface torque limit (make-up / rig)', 'kNm'], ['trip_speed_limit_mps', 'String speed limit (surge/swab)', 'm/s'],
-        ['trip_speed_target_mps', 'Target string speed while tripping', 'm/s'], ['trip_rate_target_mph', 'Target trip rate incl. connections (ILT benchmark)', 'm/hr'], ['ff_cased', 'Friction factor, cased hole', '-'], ['ff_open', 'Friction factor, open hole', '-'],
-        ['block_weight_t', 'Travelling block + top drive weight', 't']]],
-    ['Predictive: anomaly detection', [['anomaly_z_watch', 'Watch threshold |z|', '-'], ['anomaly_z_crit', 'Critical threshold |z|', '-'], ['anomaly_z_clear', 'Clear below |z|', '-'],
-        ['anomaly_persist_s', 'Persistence to open / clear', 's'], ['anomaly_baseline_min', 'Baseline window (same operation)', 'min'], ['anomaly_guard_s', 'Ignore after operation change', 's'],
-        ['forecast_horizon_min', 'Extrapolation horizon', 'min']]],
-    ['Predictive: limits & cost inputs', [['hookload_limit_t', 'Hook load limit (rig rating / derated)', 't'], ['spp_limit_psi', 'SPP limit (pump / surface rating)', 'psi'],
-        ['cost_per_day', 'Spread cost per day (scenario only)', 'per day'], ['fuel_l_per_day', 'Fuel per drilling day (scenario only)', 'L/day']]],
-    ['Drilling dysfunction: processing', [['dysf_window_s', 'Indicator window', 's'], ['dysf_max_interval_s', 'Required sample interval (max)', 's'], ['dysf_persist_windows', 'Persistence to open/clear an event', 'windows'],
-        ['doc_min_mmrev', 'Approved minimum depth of cut', 'mm/rev'], ['doc_max_mmrev', 'Approved maximum depth of cut', 'mm/rev']]],
-    ['Drilling dysfunction: approved thresholds', [['ssi_watch', 'Surface stick-slip index — watch', '-'], ['ssi_alert', 'Surface stick-slip index — alert', '-'],
-        ['tqosc_watch', 'Torque oscillation — watch', '%'], ['tqosc_alert', 'Torque oscillation — alert', '%'], ['vib_watch', 'Vibration RMS — watch', 'g'], ['vib_alert', 'Vibration RMS — alert', 'g'],
-        ['surge_watch', 'Pressure surge index — watch', '-'], ['surge_alert', 'Pressure surge index — alert', '-'], ['flowinst_watch', 'Flow instability — watch', '%'], ['flowinst_alert', 'Flow instability — alert', '%']]],
-    ['Wellbore: flow balance', [['flow_balance_lag_s', 'Return-flow lag behind flow in', 's'], ['flow_balance_steady_s', 'Steady pump rate required for', 's'],
-        ['flow_balance_tol_pct', 'Approved flow-balance tolerance', '%']]],
-    ['Analytics health: data-quality rules', [['health_expected_interval_s', 'Expected sampling interval (collector)', 's'], ['health_stale_s', 'Stale after', 's'],
-        ['health_stuck_s', 'Stuck: constant with driver active for', 's'], ['health_spike_z', 'Spike threshold (robust z)', '-']]],
-    ['Analytics health: comparison tolerances', [['acc_tol_flow_pct', 'Flow meter vs pump strokes', '%'], ['acc_tol_block_t', 'Hook load in slips vs block weight', 't'],
-        ['acc_tol_depth_m', 'Hole depth vs crew record', 'm'], ['acc_tol_rop_pct', 'ROP sensor vs depth-derived', '%'], ['acc_tol_spp_pct', 'SPP vs hydraulics model', '%'], ['acc_tol_td_pct', 'ROB hook load vs T&D model', '%']]],
-];
-const TANKS = [['tank1', 'Tank 1'], ['tank2', 'Tank 2'], ['tank3', 'Tank 3'], ['trip_tank', 'Trip tank']];
-
-// Operational alerts (Drilling Overview): the configuration path. Server = values as saved on THIS PC, with their source and
-// prerequisites; edits here are saved with "Save as new revision". A rule can be switched on only when everything it needs is set
-// and an approver is named. Approved limits are never filled in automatically.
-const ALERT_SELECT = { trip_pipe_fill: [['', 'Not set'], ['open', 'Open-end (pipe fills / drains)'], ['closed', 'Closed-end (float / wet)']] };
-const ALERT_ELSEWHERE = { active_tanks: 'tick tanks under "Mud volume" (trip tank NOT ticked)', slips_in_codes: 'set under "Connections" (0 on this rig)' };
-function alertValue(d, k) {
-    if (k === 'active_tanks') return (d.active_tanks || []).length ? d.active_tanks.join(', ') : null;
-    if (k === 'slips_in_codes') return String(d.slips_in_codes || '').trim() || null;
-    return d[k] ?? null;
-}
-function AlertRulesCard({ d, setD, num, ro, savedAt }) {
-    const q = useApiGet('/analytics/alerts/config', {}, [savedAt]);
-    const rules = q.data?.rules || [];
-    const rc = id => (d.alert_rules || {})[id] || {};
-    const setRc = (id, patch) => setD(x => ({ ...x, alert_rules: { ...(x.alert_rules || {}), [id]: { ...((x.alert_rules || {})[id] || {}), ...patch } } }));
-    const pre = q.data?.prerequisites || {};
-    return <Card title="Operational alerts (Drilling Overview, beside the bit)" info="Each alert runs only when its approved settings are entered, its prerequisites are met and it is switched on with an approver named. Nothing is assumed: an empty setting keeps that alert off. Values and sources shown are this PC's saved configuration.">
-        {q.error && <p className="ra-err">{q.error}</p>}
-        <p className="ra-foot">Prerequisites on this PC: bit/BHA record with drill-pipe OD/ID: <b>{pre.string_record ? 'yes' : 'missing'}</b> · hook-load zero check: <b>{pre.hookload_zero || 'not checked yet'}</b>{pre.hookload_zero_detail ? ` (${pre.hookload_zero_detail})` : ''}.
-            Torque, return-flow and model-based alerts stay unavailable: {(q.data?.unavailable || []).map(u => u.title).join(', ')}.</p>
-        <div className="ra-table-wrap"><table className="ra-table ra-alerts-cfg"><thead><tr><th>Operational alert</th><th>Required setting (unit)</th><th>Value</th><th>Saved value / source</th><th>Missing</th><th>Ready</th><th>Switch on</th><th>Approved by / reference / operator instruction</th></tr></thead>
-            <tbody>{rules.map(r => {
-                const preOk = !r.missing.some(m => /record|Signal not mapped|zero check/.test(m));
-                const canOn = preOk && !!(rc(r.id).approved_by || '').trim();   // the server still keeps it off until every setting is saved
-                return r.settings.map((s_, i) => <tr key={r.id + s_.key}>
-                    {i === 0 && <td rowSpan={r.settings.length}><b>{r.title}</b><br /><small>{r.phase} · {r.kind === 'limit' ? 'Limit exceeded' : 'Abnormal trend'}</small></td>}
-                    <td>{s_.label} <small>({s_.unit})</small></td>
-                    <td>{ALERT_ELSEWHERE[s_.key] ? <small>{alertValue(d, s_.key) || '—'} · {ALERT_ELSEWHERE[s_.key]}</small>
-                        : ALERT_SELECT[s_.key] ? <select disabled={ro} value={d[s_.key] || ''} onChange={e => setD({ ...d, [s_.key]: e.target.value || null })}>{ALERT_SELECT[s_.key].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-                            : <input type="number" step="any" min="0" disabled={ro} value={d[s_.key] ?? ''} placeholder="not set" onChange={e => num(s_.key, e.target.value)} />}</td>
-                    <td><small>{s_.set ? `${Array.isArray(s_.value) ? s_.value.join(', ') : s_.value} · ${s_.source || ''}` : 'not set'}</small></td>
-                    {i === 0 && <td rowSpan={r.settings.length}><small>{r.missing.length ? r.missing.join('; ') : '—'}</small></td>}
-                    {i === 0 && <td rowSpan={r.settings.length}><Badge tone={r.ready ? 'ok' : 'warn'}>{r.ready ? 'Ready' : 'Not ready'}</Badge>{r.enabled && <><br /><Badge tone="ok">Enabled</Badge></>}</td>}
-                    {i === 0 && <td rowSpan={r.settings.length}><input type="checkbox" disabled={ro || (!canOn && !rc(r.id).enabled)} checked={!!rc(r.id).enabled} title={canOn ? '' : 'Enter the required settings and the approver first'}
-                        onChange={e => setRc(r.id, { enabled: e.target.checked })} /></td>}
-                    {i === 0 && <td rowSpan={r.settings.length}><input disabled={ro} placeholder="approved by" value={rc(r.id).approved_by || ''} onChange={e => setRc(r.id, { approved_by: e.target.value })} />
-                        <input disabled={ro} placeholder="reference (e.g. well programme section)" value={rc(r.id).reference || ''} onChange={e => setRc(r.id, { reference: e.target.value })} />
-                        <input disabled={ro} placeholder="approved operator check (optional)" value={rc(r.id).instruction || ''} onChange={e => setRc(r.id, { instruction: e.target.value })} />
-                        <input type="number" min="0" disabled={ro} placeholder="escalate to critical after (s, optional)" value={rc(r.id).escalate_after_s ?? ''} onChange={e => setRc(r.id, { escalate_after_s: e.target.value === '' ? null : Number(e.target.value) })} /></td>}
-                </tr>);
-            })}</tbody></table></div>
-        <p className="ra-foot">"Saved value / source" and "Ready" update after "Save as new revision". Method settings (freshness {q.data?.method?.alert_fresh_s ?? '—'} s, steady pump band {q.data?.method?.alert_pump_steady_pct ?? '—'} %,
-            baseline stands {q.data?.method?.alert_baseline_stands ?? '—'}, cooldown {q.data?.method?.alert_cooldown_s ?? '—'} s) are detection settings, not limits.</p>
-    </Card>;
-}
-
-function Thresholds() {
-    const { sel, role, mode } = useEffective();
-    const q = useApiGet('/analytics/config', sel.rig ? { rig: sel.rig } : {}, [sel.rig]);
-    const [d, setD] = useState(null);
-    const [msg, setMsg] = useState('');
-    useEffect(() => {
-        if (!q.data) return;
-        const e = q.data.effective;
-        setD({ ...e, slips_in_codes: (e.slips_in_codes || []).join(', '), _cal: (e.flow_out_cal || []).map(([a, b]) => `${a}:${b}`).join(', '),
-            _sect: Object.entries(e.section_targets || {}).map(([size, v]) => ({ size, ...v })), _rm: e.risk_matrix || { likelihood_bands: [], consequence: {}, reference: '' },
-            _bands: (e.risk_matrix?.likelihood_bands || []).join(', ') });
-    }, [q.data]);
-    if (!d) return <Empty>{q.error || 'Loading…'}</Empty>;
-    const ro = role !== 'admin';
-    const num = (k, v) => setD(x => ({ ...x, [k]: v === '' ? null : Number(v) }));
-    const save = async e => {
-        e.preventDefault(); setMsg('');
-        const pairs = [['on_bottom_enter_m', 'on_bottom_exit_m'], ['wob_off', 'wob_on'], ['rpm_off', 'rpm_on'], ['spm_off', 'spm_on'], ['flow_off', 'flow_on'], ['spp_off', 'spp_on'], ['connection_min_s', 'connection_max_s']];
-        const bad = pairs.find(([lo, hi]) => isNum(d[lo]) && isNum(d[hi]) && d[lo] > d[hi]);
-        if (bad) return setMsg(`${bad[0]} must not exceed ${bad[1]}.`);
-        const codes = String(d.slips_in_codes || '').split(',').map(x => x.trim()).filter(Boolean).map(Number).filter(Number.isFinite);
-        const cal = String(d._cal || '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean).map(x => x.split(':').map(Number));
-        if (cal.length && (cal.length < 2 || cal.some(p => p.length !== 2 || p.some(n => !Number.isFinite(n))))) return setMsg('Paddle calibration: enter at least two pairs "paddle %:gpm", e.g. 0:0, 100:1600.');
-        const sect = {};
-        for (const r of d._sect || []) {
-            if (!Number(r.size)) continue;
-            sect[String(r.size)] = Object.fromEntries(['av_min_mps', 'cuttings_max_pct', 'overbalance_min_sg', 'frac_margin_min_sg'].filter(k => r[k] !== '' && r[k] != null).map(k => [k, Number(r[k])]));
-        }
-        const bands = String(d._bands || '').split(',').map(x => x.trim()).filter(Boolean).map(Number);
-        const rm = bands.length ? { likelihood_bands: bands, consequence: d._rm.consequence || {}, reference: d._rm.reference || null } : null;
-        if (rm && (bands.length !== 3 || !(bands[0] < bands[1] && bands[1] < bands[2]) || !Object.keys(rm.consequence).length)) return setMsg('Risk matrix: three increasing score bands (e.g. 25, 50, 75) and at least one consequence.');
-        const { _cal, _sect, _rm, _bands, ...rest } = d; // eslint-disable-line no-unused-vars
-        try { await apiPut('/analytics/config', { ...rest, slips_in_codes: codes.length ? codes : null, flow_out_cal: cal.length ? cal : null, section_targets: sect, risk_matrix: rm }, sel.rig ? { rig: sel.rig } : {}); setMsg('Saved as a new revision (effective now). Earlier periods keep using earlier revisions.'); q.reload(); }
-        catch (err) { setMsg(apiErr(err)); }
-    };
-    return <form onSubmit={save}>
-        <div className="ra-config-bar"><span>Rig <b>{q.data.rig.replace(/^rig:/, '')}</b> · {mode === 'demo' ? 'DEMO configuration (sample values, stored separately)' : 'real configuration'} · active revision {q.data.active_revision ? `r${q.data.active_revision.revision} from ${fmtTime(q.data.active_revision.effective_from, true)}` : 'none (defaults)'}</span>
-            {!ro && <button type="submit" className="is-primary">Save as new revision</button>}{msg && <b>{msg}</b>}</div>
-        <AlertRulesCard d={d} setD={setD} num={num} ro={ro} savedAt={q.data} />
-        <div className="ra-grid ra-grid-3">
-            {GROUPS.map(([title, fields]) => <Card key={title} title={title}><div className="ra-fields">
-                {fields.map(([k, l, u]) => <label className="ra-field" key={k}><span>{l}<small>{u}</small></span>
-                    <input type="number" step="any" min="0" disabled={ro} value={d[k] ?? ''} placeholder="not set" onChange={e => num(k, e.target.value)} /></label>)}
-                {title === 'Connections' && <label className="ra-field"><span>Slips status codes meaning “in slips”<small>comma separated, confirm with DAQ</small></span>
-                    <input disabled={ro} value={d.slips_in_codes ?? ''} placeholder="not set" onChange={e => setD({ ...d, slips_in_codes: e.target.value })} /></label>}
-                {title === 'Predictive: limits & cost inputs' && <>{[['cost_currency', 'Cost currency label', 'e.g. USD, INR'], ['optimization_goal', 'Optimization goal (text)', 'shown on Predictive']].map(([k, l, h]) =>
-                    <label className="ra-field" key={k}><span>{l}<small>{h}</small></span><input disabled={ro} maxLength={40} value={d[k] ?? ''} placeholder="not set" onChange={e => setD({ ...d, [k]: e.target.value || null })} /></label>)}</>}
-                {title === 'Depth, ROP & MSE' && <label className="ra-field"><span>Torque tag unit (verified)<small>MSE stays off until set</small></span>
-                    <select disabled={ro} value={d.torque_unit || ''} onChange={e => setD({ ...d, torque_unit: e.target.value || null })}><option value="">Not verified</option><option value="kNm">kN·m</option><option value="daNm">daN·m</option><option value="Nm">N·m</option><option value="ft-lbf">ft-lbf</option></select></label>}
-                {title === 'Trip sheet & pump-stop flowback' && <label className="ra-field"><span>Pipe-fill assumption for expected displacement<small>open-end = steel only; closed-end = float / wet pull</small></span>
-                    <select disabled={ro} value={d.trip_pipe_fill || ''} onChange={e => setD({ ...d, trip_pipe_fill: e.target.value || null })}><option value="">Not set (no deviation computed)</option><option value="open">Open-end (pipe fills / drains)</option><option value="closed">Closed-end (float / wet)</option></select></label>}
-                {title === 'Mud volume' && <fieldset className="ra-checks"><legend>Active system tanks</legend>{TANKS.map(([k, l]) => <label key={k}>
-                    <input type="checkbox" disabled={ro} checked={(d.active_tanks || []).includes(k)} onChange={e => setD({ ...d, active_tanks: e.target.checked ? [...(d.active_tanks || []), k] : (d.active_tanks || []).filter(x => x !== k) })} /> {l}</label>)}</fieldset>}
-            </div></Card>)}
-            <Card title="Wellbore: return-flow paddle calibration" info="Verified calibration of the return-flow paddle (paddle % → gpm). Without it, paddle % is shown separately and never compared with flow in."><div className="ra-fields">
-                <label className="ra-field"><span>Calibration points<small>paddle %:gpm, comma separated</small></span><input disabled={ro} value={d._cal ?? ''} placeholder="not calibrated" onChange={e => setD({ ...d, _cal: e.target.value })} /></label>
-                <label className="ra-field"><span>Calibration reference<small>certificate, date, by</small></span><input disabled={ro} maxLength={120} value={d.flow_out_cal_ref ?? ''} placeholder="not set" onChange={e => setD({ ...d, flow_out_cal_ref: e.target.value || null })} /></label>
-            </div></Card>
-            <Card title="Wellbore: section targets" info="Approved targets per hole section (keyed by hole size). They override the global limits above for that section."><div className="ra-fields">
-                <table className="ra-table"><thead><tr><th>Hole (in)</th><th>Min AV (m/s)</th><th>Max cuttings (%)</th><th>Min overbalance (sg)</th><th>Min frac margin (sg)</th>{!ro && <th />}</tr></thead>
-                    <tbody>{(d._sect || []).map((r, i) => <tr key={i}>{['size', 'av_min_mps', 'cuttings_max_pct', 'overbalance_min_sg', 'frac_margin_min_sg'].map(k => <td key={k}>
-                        <input type="number" step="any" min="0" disabled={ro} value={r[k] ?? ''} style={{ width: '5.5em' }} onChange={e => setD({ ...d, _sect: d._sect.map((x, j) => (j === i ? { ...x, [k]: e.target.value } : x)) })} /></td>)}
-                        {!ro && <td><button type="button" className="ra-link" onClick={() => setD({ ...d, _sect: d._sect.filter((_, j) => j !== i) })}>remove</button></td>}</tr>)}</tbody></table>
-                {!ro && <button type="button" onClick={() => setD({ ...d, _sect: [...(d._sect || []), { size: '' }] })}>Add section</button>}
-            </div></Card>
-            <Card title="Wellbore: risk matrix method" info="Approved likelihood / consequence method. Likelihood category comes from indicator-score bands; consequence is set per risk type. Without it the matrix shows 'not configured'."><div className="ra-fields">
-                <label className="ra-field"><span>Likelihood score bands<small>3 increasing values: Low | Moderate | High | Very High</small></span><input disabled={ro} value={d._bands ?? ''} placeholder="not configured" onChange={e => setD({ ...d, _bands: e.target.value })} /></label>
-                {[['loss', 'Loss'], ['influx', 'Influx'], ['packoff', 'Packoff'], ['stuck', 'Stuck pipe']].map(([k, l]) => <label className="ra-field" key={k}><span>Consequence — {l}</span>
-                    <select disabled={ro} value={d._rm?.consequence?.[k] || ''} onChange={e => setD({ ...d, _rm: { ...d._rm, consequence: { ...(d._rm?.consequence || {}), [k]: e.target.value || undefined } } })}>
-                        <option value="">not set</option>{['Low', 'Moderate', 'High', 'Critical'].map(o => <option key={o}>{o}</option>)}</select></label>)}
-                <label className="ra-field"><span>Method reference<small>document / approval</small></span><input disabled={ro} maxLength={120} value={d._rm?.reference ?? ''} placeholder="not set" onChange={e => setD({ ...d, _rm: { ...d._rm, reference: e.target.value } })} /></label>
-            </div></Card>
-            <Card title="Approved targets" info="Only approved engineering values. Nothing is inferred from data or copied from GTO ranges."><div className="ra-fields">
-                {RIG_TARGET_FIELDS.filter(f => ['target_rop', 'max_trip_speed'].includes(f.key)).map(f => <label className="ra-field" key={f.key}><span>{f.label}<small>{f.unit}</small></span>
-                    <input type="number" step="any" min="0" disabled={ro} value={d.targets?.[f.key] ?? ''} placeholder="not set" onChange={e => setD({ ...d, targets: { ...(d.targets || {}), [f.key]: e.target.value === '' ? null : Number(e.target.value) } })} /></label>)}
-            </div></Card>
-        </div>
-        {(q.data.revisions || []).length > 0 && <Card title="Revision history"><div className="ra-table-wrap ra-scroll-240"><table className="ra-table">
-            <thead><tr><th>Rev</th><th>Status</th><th>Effective from</th><th>Until</th><th>By</th><th>Changed values</th></tr></thead>
-            <tbody>{q.data.revisions.map(r => <tr key={r.id}><td>r{r.revision}</td><td><Badge tone={r.status === 'active' ? 'ok' : 'muted'}>{r.status}</Badge></td><td>{fmtTime(r.effective_from, true)}</td><td>{r.effective_to ? fmtTime(r.effective_to, true) : '—'}</td><td>{r.created_by}</td>
-                <td className="ra-mono">{Object.entries(r.payload).map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`).join(', ')}</td></tr>)}</tbody></table></div></Card>}
-    </form>;
 }
 
 // ------------------------------------------------------------------ well programme (generic GTO form)
@@ -429,7 +253,7 @@ const REC_FORMS = {
         fields: [['drive_type', 'Rotary system (top drive / kelly)', 'text'], ['block_weight_t', 'Travelling block + top drive weight (t)', 'number'], ['hook_rating_t', 'Hook load rating (t)', 'number'], ['top_drive_torque_knm', 'Top drive continuous torque rating (kNm)', 'number'],
             ['pump_count', 'Number of mud pumps', 'number'], ['pump_type', 'Pump type', ['', 'triplex', 'duplex']], ['liner_in', 'Pump liner (in)', 'number'], ['stroke_in', 'Pump stroke (in)', 'number'], ['pump_eff_pct', 'Volumetric efficiency (%)', 'number'], ['pump_rating_psi', 'Pump pressure rating (psi)', 'number'],
             ['surface_lines', 'Surface lines from pump to top drive — one per line: name, length m, ID in', 'lines'], ['spec_source', 'Specification source (data sheet / survey)', 'text']] },
-    benchmark: { label: 'Performance benchmarks', when: 'When an approved benchmark is issued or revised. Date & time = effective from. Only records marked approved are applied (rig-performance ILT, stand and trip sheets); drafts are stored but never used. Benchmarks are performance references — they are separate from safety/operating limits in Thresholds.',
+    benchmark: { label: 'Performance benchmarks', when: 'When an approved benchmark is issued or revised. Date & time = effective from. Only records marked approved are applied (rig-performance ILT, stand and trip sheets); drafts are stored but never used. Benchmarks are performance references — they are separate from the operating limits in Targets & limits and Ratings & sensors.',
         fields: [['metric', 'Metric', ['', 'connection_s', 'pre_connection_s', 'post_connection_s', 'w2w_s', 'stand_time_s', 'trip_in_mph', 'trip_out_mph', 'trip_in_stand_s', 'trip_out_stand_s']], ['value', 'Value (s for times, m/hr for trip rates)', 'number'],
             ['hole', 'Applies to', ['any', 'cased', 'open']], ['hole_size_in', 'Hole size (in, blank = all sizes)', 'number'], ['approval', 'Approval', ['draft', 'approved']], ['approved_by', 'Approved by', 'text'], ['source', 'Source / approval reference (required)', 'text']] },
     event: { label: 'Events / NPT / transfers', when: 'When an event, NPT period or tank transfer occurs.', fields: [['category', 'Category', ['NPT', 'Tank transfer', 'Operation', 'Observation', 'Other']], ['reason', 'NPT reason (for NPT)', ['', ...NPT_REASONS]], ['duration_s', 'Duration (s)', 'number'], ['text', 'Description', 'text']] },
@@ -518,7 +342,7 @@ function Records() {
                     <label className="ra-field"><span>Date & time</span><input type="datetime-local" value={when} onChange={e => setWhen(e.target.value)} required /></label>
                     <label className="ra-field"><span>{kind === 'benchmark' ? 'Effective from = date & time above. MD (m, not used)' : `MD (m)${kind === 'survey' ? ' — required' : kind === 'fit' || kind === 'casing' ? ' — shoe, required' : ''}`}</span><input type="number" step="any" value={md} onChange={e => setMd(e.target.value)} required={['survey', 'fit', 'casing'].includes(kind)} /></label>
                     {form.fields.map(([k, l, type]) => <label className="ra-field" key={k}><span>{l}</span>{Array.isArray(type)
-                        ? <select value={f[k] ?? ''} onChange={e => setF({ ...f, [k]: e.target.value })}>{type.map(o => <option key={o} value={o}>{o || '—'}</option>)}</select>
+                        ? <select value={f[k] ?? ''} onChange={e => setF({ ...f, [k]: e.target.value })}>{type.map(o => <option key={o} value={o}>{o || '--'}</option>)}</select>
                         : typeof type === 'string' && type.startsWith('table:') ? <textarea rows={6} placeholder={type === 'table:md,pp_sg,fg_sg' ? '0, 1.03, 1.42\n1000, 1.06, 1.51\n2000, 1.10, 1.58' : '75, 4.5\n150, 12\n425, 30\n850, 28'} value={f[k] ?? ''} onChange={e => setF({ ...f, [k]: e.target.value })} />
                         : type === 'lines' ? <textarea rows={4} placeholder={'Standpipe, 35, 3.826\nRotary hose, 20, 3.0\nGooseneck / wash pipe, 8, 3.0'} value={f[k] ?? ''} onChange={e => setF({ ...f, [k]: e.target.value })} />
                         : type === 'components' ? <textarea rows={6} placeholder={'bit, Bit 8 1/2 PDC, 8.5, , 0.3\nbha, Mud motor, 6.75, , 8.0, 160\nbha, Stabilizer, 6.5, 2.8125, 1.5, , 8.375\ndc, Drill collars, 6.5, 2.8125, 112\nhwdp, HWDP 5, 5.0, 3.0, 140, 73.5'} value={f[k] ?? ''} onChange={e => setF({ ...f, [k]: e.target.value })} />
@@ -560,9 +384,9 @@ function Requirements() {
                 </Card>
                 <Card title="Readiness by page / feature" info="Blocked = a required input is missing or unmapped. Unverified = running on inputs whose unit/scaling is not engineering-confirmed or on factory defaults. Partial = optional inputs missing (some outputs shown as n/a).">
                     <div className="ra-table-wrap ra-scroll-400"><table className="ra-table"><thead><tr><th>Page › subpage</th><th>Feature</th><th>Status</th><th>Missing / to confirm</th><th>Blocked if missing</th></tr></thead>
-                        <tbody>{d.features.map((f, i) => <tr key={i}><td>{f.page}{f.subpage !== '—' ? ` › ${f.subpage}` : ''}</td><td><b>{f.feature}</b></td>
+                        <tbody>{d.features.map((f, i) => <tr key={i}><td>{f.page}{f.subpage !== '--' ? ` › ${f.subpage}` : ''}</td><td><b>{f.feature}</b></td>
                             <td><Badge tone={FEAT_TONE[f.status] || 'muted'}>{f.status}</Badge></td>
-                            <td className="ra-evidence">{[...f.missing_required.map(x => `required: ${x}`), ...f.unverified_required.map(x => `confirm: ${x}`), ...f.missing_optional.map(x => `optional: ${x}`)].join('; ') || '—'}</td>
+                            <td className="ra-evidence">{[...f.missing_required.map(x => `required: ${x}`), ...f.unverified_required.map(x => `confirm: ${x}`), ...f.missing_optional.map(x => `optional: ${x}`)].join('; ') || '--'}</td>
                             <td className="ra-evidence">{f.blocked_if_missing}</td></tr>)}</tbody></table></div>
                 </Card>
             </div>
@@ -606,11 +430,11 @@ function UnitVerification() {
         setMsg('');
         try {
             const clean = Object.fromEntries(Object.entries(f).filter(([, v]) => v && String(v.by || '').trim() && String(v.reference || '').trim()));
-            await apiPut('/analytics/config', { ...q.data.effective, unit_verification: clean }, sel.rig ? { rig: sel.rig } : undefined);
+            await saveConfigPart(sel.rig, effective => ({ payload: { ...effective, unit_verification: clean } }));
             setMsg('Saved as a new configuration revision.'); q.reload();
         } catch (e) { setMsg(apiErr(e)); }
     };
-    return <Card title="Sensor unit verification" info="Engineering confirmation that a register's unit and scaling are correct (checked against the DAQ setup sheet or a calibration). Until confirmed, features using the tag show 'unverified'. Torque is confirmed by setting the torque unit in Thresholds › Depth, ROP & MSE. Nothing is written to the PLC.">
+    return <Card title="Sensor unit verification" info="Engineering confirmation that a register's unit and scaling are correct (checked against the DAQ setup sheet or a calibration). Until confirmed, features using the tag show 'unverified'. Torque is confirmed by setting the torque unit under Slips and torque signals. Nothing is written to the PLC.">
         {mode === 'demo' && <p className="ra-note">Demo mode is active: a confirmation saved here goes to the demo configuration only. Real confirmations are saved after exiting demo mode.</p>}
         <table className="ra-table"><thead><tr><th>Signal</th><th>Acquisition scaling</th><th>Verified by</th><th>Reference (certificate / setup sheet)</th><th>Date</th></tr></thead>
             <tbody>{VERIFY_KEYS.map(([k, l, sc]) => <tr key={k}><td><b>{l}</b></td><td className="ra-evidence">{sc}</td>
@@ -657,20 +481,37 @@ function LocalModelCard() {
     </Card>;
 }
 
+const remember = tab => { try { window.sessionStorage.setItem('ra.config.tab', tab); } catch { /* optional */ } };
+const remembered = () => { try { return window.sessionStorage.getItem('ra.config.tab'); } catch { return null; } };
+
 export default function RigConfig() {
     const analytics = useRigAnalytics();
-    const [tab, setTab] = useState(() => { try { return window.sessionStorage.getItem('ra.config.tab') || 'Quick setup'; } catch { return 'Quick setup'; } });
-    const pick = t => { setTab(t); try { window.sessionStorage.setItem('ra.config.tab', t); } catch { /* optional */ } };
+    const [params, setParams] = useSearchParams();
+    const tab = resolveTab(params.get('tab')) || resolveTab(remembered()) || DEFAULT_TAB;
+    const group = groupOf(tab);
+    const dirty = useRef(false);
+    const onDirty = useCallback(value => { dirty.current = value; }, []);
+    useEffect(() => remember(tab), [tab]);
+    const pick = next => {
+        if (next === tab) return;
+        if (dirty.current && !window.confirm('Leave this tab? Unsaved changes will be lost.')) return;
+        const p = new URLSearchParams(params); p.set('tab', next); setParams(p, { replace: true });
+    };
     return <RigShell title="Configure" data={analytics.data} loading={analytics.loading} error={analytics.error} refresh={analytics.refresh} selection={analytics.selection} hideSummary>
-        <div className="ra-chips ra-subtabs">{SUBTABS.map(t => <button key={t} type="button" aria-pressed={tab === t} onClick={() => pick(t)}>{t}</button>)}</div>
+        <div className="ra-config-groups" role="group" aria-label="Configuration area">{TAB_GROUPS.map(g => <button key={g.id} type="button" aria-pressed={g === group} onClick={() => g !== group && pick(g.tabs[0])}>
+            <b>{g.label}</b><small>{g.hint}</small></button>)}</div>
+        <div className="ra-chips ra-subtabs">{group.tabs.map(t => <button key={t} type="button" aria-pressed={tab === t} onClick={() => pick(t)}>{t}</button>)}</div>
+        {tab === 'Targets & limits' && <WellSettings onDirty={onDirty} />}
+        {tab === 'Operational alerts' && <AlertSettings onDirty={onDirty} />}
+        {tab === 'Well programme' && <WellProgramme />}
+        {tab === 'Records' && <Records />}
+        {tab === 'Well management' && <WellManagement go={pick} />}
+        {tab === 'Offset wells' && <OffsetWells />}
+        {tab === 'Rig profile' && <RigProfile />}
+        {(tab === 'Ratings & sensors' || tab === 'Detection rules') && <RigSettings tab={tab} onDirty={onDirty} />}
+        {tab === 'Ratings & sensors' && <UnitVerification />}
         {tab === 'Quick setup' && <QuickSetup go={pick} />}
         {tab === 'Data source' && <DataSource />}
-        {tab === 'Rig profile' && <RigProfile />}
-        {tab === 'Thresholds' && <Thresholds />}
-        {tab === 'Well programme' && <WellProgramme />}
-        {tab === 'Well management' && <WellManagement go={pick} />}
-        {tab === 'Records' && <Records />}
-        {tab === 'Offset wells' && <OffsetWells />}
         {tab === 'Requirements' && <Requirements />}
     </RigShell>;
 }
@@ -745,7 +586,7 @@ function WmImport({ well, canEdit }) {
             <div className="ra-actions"><button type="button" disabled={!text} onClick={parse}>Check rows</button>
                 {res && canEdit && <button type="button" className="is-primary" disabled={!res.ok} onClick={saveOk}>Save {res.ok} valid row(s)</button>}{msg && <span>{msg}</span>}</div>
             {res && <div className="ra-table-wrap ra-scroll-400"><table className="ra-table"><thead><tr><th>Line</th><th>MD</th><th>Time</th><th>Values</th><th>Check</th></tr></thead>
-                <tbody>{res.rows.map(r => <tr key={r.line}><td>{r.line}</td><td>{fmt(r.md, 1)}</td><td>{r.event_time ? fmtTime(r.event_time, true) : '—'}</td>
+                <tbody>{res.rows.map(r => <tr key={r.line}><td>{r.line}</td><td>{fmt(r.md, 1)}</td><td>{r.event_time ? fmtTime(r.event_time, true) : '--'}</td>
                     <td className="ra-evidence">{Object.entries(r.payload).filter(([, v]) => v !== null && v !== '').map(([k, v]) => `${k} ${v}`).join(', ')}</td>
                     <td>{r.ok ? <Badge tone="ok">ok</Badge> : <span className="ra-evidence">{r.issues.join('; ')}</span>}</td></tr>)}</tbody></table></div>}
         </div>
@@ -772,24 +613,24 @@ function WellManagement({ go }) {
             <Card title="Readiness — what the entered data supports" info="Each analysis lists the inputs it needs. 'Missing inputs' analyses still run where possible but show their gaps on the page instead of assuming values.">
                 <div className="ra-table-wrap"><table className="ra-table"><thead><tr><th>Analysis</th><th>Status</th><th>Missing</th><th>Where shown</th></tr></thead>
                     <tbody>{d.readiness.map(r => <tr key={r.analysis}><td><b>{r.analysis}</b></td><td><Badge tone={r.status === 'Supported' ? 'ok' : 'warn'}>{r.status}</Badge></td>
-                        <td className="ra-evidence">{r.missing.join('; ') || '—'}</td><td className="ra-evidence">{r.page}</td></tr>)}</tbody></table></div>
+                        <td className="ra-evidence">{r.missing.join('; ') || '--'}</td><td className="ra-evidence">{r.page}</td></tr>)}</tbody></table></div>
             </Card>
             <Card title="Entry schedule — what to enter, where and when" info="Live measurements arrive automatically. Everything else is entered once, per event or per change, and applies from its own date/time forward.">
                 <div className="ra-table-wrap"><table className="ra-table"><thead><tr><th>Data</th><th>Where</th><th>When</th></tr></thead>
                     <tbody>{d.schedule.map(s => <tr key={s.what}><td><b>{s.what}</b></td><td className="ra-evidence">{s.where}</td><td className="ra-evidence">{s.when}</td></tr>)}</tbody></table></div>
             </Card>
-            <Card title={`Wellbores (${d.wellbores.length})`} info="Main bore and sidetracks. The vertical-section azimuth set here is used for VS; otherwise Thresholds › Surveys.">
+            <Card title={`Wellbores (${d.wellbores.length})`} info="Main bore and sidetracks. The vertical-section azimuth set here is used for VS; otherwise Targets & limits › Current section.">
                 {editBtn('wellbore')}
                 {d.wellbores.length ? <table className="ra-table"><thead><tr><th>ID</th><th>Name</th><th>Status</th><th>Parent</th><th>KOP (m)</th><th>VS az (°)</th></tr></thead>
-                    <tbody>{d.wellbores.map((w, i) => <tr key={i}><td>{w.wellbore_id}</td><td>{w.name}{w.simulated && <> <Badge tone="info">simulated</Badge></>}</td><td>{w.status}</td><td>{w.parent_id || '—'}</td><td>{fmt(w.kickoff_md, 1)}</td><td>{fmt(w.vs_azimuth_deg, 1)}</td></tr>)}</tbody></table>
+                    <tbody>{d.wellbores.map((w, i) => <tr key={i}><td>{w.wellbore_id}</td><td>{w.name}{w.simulated && <> <Badge tone="info">simulated</Badge></>}</td><td>{w.status}</td><td>{w.parent_id || '--'}</td><td>{fmt(w.kickoff_md, 1)}</td><td>{fmt(w.vs_azimuth_deg, 1)}</td></tr>)}</tbody></table>
                     : <Empty>No wellbore record. Add the main bore (and any sidetrack) so surveys and casing are tied to it.</Empty>}
             </Card>
             <Card title="Casing — installed (actual) vs programme (planned)" info={d.definitions.casing}>
                 {editBtn('casing')}
                 <table className="ra-table"><thead><tr><th>String</th><th>Status</th><th>OD × ID (in)</th><th>Top–shoe MD (m)</th><th>vs plan</th><th>Landed</th></tr></thead>
                     <tbody>{(cas.installed || []).map((c, i) => <tr key={`i${i}`}><td>{c.name}{c.simulated && <> <Badge tone="info">simulated</Badge></>}</td><td><Badge tone="ok">installed</Badge></td><td>{fmt(c.od_in, 3)} × {fmt(c.id_in, 3)}</td>
-                        <td>{fmt(c.top_md, 1)}–{fmt(c.shoe_md, 1)}</td><td>{c.vs_plan_m != null ? `${c.vs_plan_m > 0 ? '+' : ''}${fmt(c.vs_plan_m, 1)} m` : '—'}</td><td>{fmtTime(c.t, true)}</td></tr>)}
-                        {(cas.planned || []).map((c, i) => <tr key={`p${i}`}><td>{c.name || 'Programme casing'}</td><td><Badge tone="muted">planned</Badge></td><td>{fmt(c.od_in, 3)} × {fmt(c.id_in, 3)}</td><td>–{fmt(c.shoe_md, 1)}</td><td>—</td><td>hole {fmt(c.hole_in, 2)}"</td></tr>)}</tbody></table>
+                        <td>{fmt(c.top_md, 1)}–{fmt(c.shoe_md, 1)}</td><td>{c.vs_plan_m != null ? `${c.vs_plan_m > 0 ? '+' : ''}${fmt(c.vs_plan_m, 1)} m` : '--'}</td><td>{fmtTime(c.t, true)}</td></tr>)}
+                        {(cas.planned || []).map((c, i) => <tr key={`p${i}`}><td>{c.name || 'Programme casing'}</td><td><Badge tone="muted">planned</Badge></td><td>{fmt(c.od_in, 3)} × {fmt(c.id_in, 3)}</td><td>–{fmt(c.shoe_md, 1)}</td><td>--</td><td>hole {fmt(c.hole_in, 2)}"</td></tr>)}</tbody></table>
                 {(cas.issues || []).map((x, i) => <div key={i} className="ra-error">{x.text}</div>)}
             </Card>
             <Card title={`Surveys — ${sv.stations?.length || 0} accepted stations (minimum curvature)`} info={`${sv.method}. North reference: ${sv.north_ref || 'not recorded'}. VS azimuth ${d.vs_azimuth_deg ?? 'not set'}°.`}>
@@ -797,14 +638,14 @@ function WellManagement({ go }) {
                 {(sv.issues || []).map((x, i) => <div key={i}><Badge tone={lvl[x.level] || 'muted'}>{x.level}</Badge> <span className="ra-evidence">{x.text}</span></div>)}
                 {sv.stations?.length ? <div className="ra-table-wrap ra-scroll-400"><table className="ra-table"><thead><tr><th>MD</th><th>Inc</th><th>Azi</th><th>TVD</th><th>N/S</th><th>E/W</th><th>DLS °/30m</th><th>VS</th><th>Source / rev</th></tr></thead>
                     <tbody>{sv.stations.map(s => <tr key={s.md}><td>{fmt(s.md, 1)}</td><td>{fmt(s.inc, 2)}</td><td>{fmt(s.azi, 1)}</td><td>{fmt(s.tvd, 1)}</td><td>{fmt(s.ns, 1)}</td><td>{fmt(s.ew, 1)}</td>
-                        <td>{fmt(s.dls, 2)}</td><td>{fmt(s.vs, 1)}</td><td className="ra-evidence">{[s.source, s.revision && `r${s.revision}`, s.north_ref].filter(Boolean).join(' · ') || '—'}</td></tr>)}</tbody></table></div>
+                        <td>{fmt(s.dls, 2)}</td><td>{fmt(s.vs, 1)}</td><td className="ra-evidence">{[s.source, s.revision && `r${s.revision}`, s.north_ref].filter(Boolean).join(' · ') || '--'}</td></tr>)}</tbody></table></div>
                     : <Empty>No accepted surveys. TVD falls back to the programme deviation plan where one exists (labelled planned).</Empty>}
             </Card>
             <Card title="Mud reports — rheology used by hydraulics" info={d.definitions.rheology}>
                 {editBtn('mud_check')}
                 {d.mud.length ? <div className="ra-table-wrap ra-scroll-400"><table className="ra-table"><thead><tr><th>Time</th><th>MD</th><th>MW sg</th><th>PV/YP</th><th>Fann 600/300/100/3</th><th>Temp °C</th><th>Location</th><th>n pipe / ann</th><th>Rheology source</th></tr></thead>
                     <tbody>{d.mud.map((m, i) => <tr key={i}><td>{fmtTime(m.t, true)}{m.simulated && <> <Badge tone="info">sim</Badge></>}</td><td>{fmt(m.md, 0)}</td><td>{fmt(m.mud_weight_sg, 2)}</td><td>{fmt(m.pv_cp, 0)}/{fmt(m.yp_lb100ft2, 0)}</td>
-                        <td>{[m.fann_600, m.fann_300, m.fann_100, m.fann_3].map(v => fmt(v, 0)).join('/')}</td><td>{fmt(m.temperature_c, 0)}</td><td>{m.sample_location || '—'}</td>
+                        <td>{[m.fann_600, m.fann_300, m.fann_100, m.fann_3].map(v => fmt(v, 0)).join('/')}</td><td>{fmt(m.temperature_c, 0)}</td><td>{m.sample_location || '--'}</td>
                         <td>{fmt(m.n_pipe, 2)} / {fmt(m.n_ann, 2)}</td><td className="ra-evidence">{m.rheology_source || 'insufficient'}</td></tr>)}</tbody></table></div>
                     : <Empty>No mud reports. Hydraulics, ECD and cuttings transport stay unavailable until a mud check with density and rheology is entered.</Empty>}
             </Card>
@@ -812,25 +653,25 @@ function WellManagement({ go }) {
                 {editBtn('rig_equipment')}
                 {rq ? <dl className="ra-defs">
                     <dt>Effective from</dt><dd>{fmtTime(rq.t, true)}{rq.simulated && <> <Badge tone="info">simulated</Badge></>}</dd>
-                    <dt>Rotary / block</dt><dd>{rq.drive_type || '—'} · block {fmt(rq.block_weight_t, 1)} t · hook rating {fmt(rq.hook_rating_t, 0)} t · TD torque {fmt(rq.top_drive_torque_knm, 0)} kNm</dd>
-                    <dt>Pumps</dt><dd>{fmt(rq.pump_count, 0)} × {rq.pump_type || '—'} · liner {fmt(rq.liner_in, 2)}" · stroke {fmt(rq.stroke_in, 1)}" · eff. {fmt(rq.pump_eff_pct, 0)}% · rating {fmt(rq.pump_rating_psi, 0)} psi</dd>
+                    <dt>Rotary / block</dt><dd>{rq.drive_type || '--'} · block {fmt(rq.block_weight_t, 1)} t · hook rating {fmt(rq.hook_rating_t, 0)} t · TD torque {fmt(rq.top_drive_torque_knm, 0)} kNm</dd>
+                    <dt>Pumps</dt><dd>{fmt(rq.pump_count, 0)} × {rq.pump_type || '--'} · liner {fmt(rq.liner_in, 2)}" · stroke {fmt(rq.stroke_in, 1)}" · eff. {fmt(rq.pump_eff_pct, 0)}% · rating {fmt(rq.pump_rating_psi, 0)} psi</dd>
                     <dt>Surface lines</dt><dd>{(rq.surface_lines || []).map(l => `${l.name} ${fmt(l.length_m, 1)} m × ${fmt(l.id_in, 3)}"`).join('; ') || 'not entered (surface losses not modelled)'}</dd>
-                    <dt>Source</dt><dd>{rq.spec_source || '—'}</dd></dl>
+                    <dt>Source</dt><dd>{rq.spec_source || '--'}</dd></dl>
                     : <Empty>No rig equipment record. Pump output uses the liner/stroke/efficiency in the bit/BHA record; surface losses are not modelled.</Empty>}
             </Card>
             <Card title="Bit / BHA runs" info="Each run starts with a bit/BHA record and ends with the dull grade recorded at pull-out (same bit run no.). The string geometry feeds hydraulics, torque & drag and the trip sheet.">
                 {editBtn('equipment')}
                 {d.runs.length ? <div className="ra-table-wrap ra-scroll-400"><table className="ra-table"><thead><tr><th>Time</th><th>Run</th><th>Bit</th><th>Serial / IADC</th><th>BHA (m / items)</th><th>Dull grade</th></tr></thead>
-                    <tbody>{d.runs.map((r, i) => <tr key={i}><td>{fmtTime(r.t, true)}{r.simulated && <> <Badge tone="info">sim</Badge></>}</td><td>{r.bit_run ?? '—'}</td><td>{r.bit_size_in ? `${fmt(r.bit_size_in, 3)}" ${r.bit_type || ''}` : '—'}</td>
-                        <td>{[r.serial, r.iadc_code].filter(Boolean).join(' · ') || '—'}</td><td>{fmt(r.bha_length_m, 1)}{r.components ? ` / ${r.components}` : ''}</td><td>{r.dull_grade || ''}</td></tr>)}</tbody></table></div>
+                    <tbody>{d.runs.map((r, i) => <tr key={i}><td>{fmtTime(r.t, true)}{r.simulated && <> <Badge tone="info">sim</Badge></>}</td><td>{r.bit_run ?? '--'}</td><td>{r.bit_size_in ? `${fmt(r.bit_size_in, 3)}" ${r.bit_type || ''}` : '--'}</td>
+                        <td>{[r.serial, r.iadc_code].filter(Boolean).join(' · ') || '--'}</td><td>{fmt(r.bha_length_m, 1)}{r.components ? ` / ${r.components}` : ''}</td><td>{r.dull_grade || ''}</td></tr>)}</tbody></table></div>
                     : <Empty>No bit/BHA records.</Empty>}
             </Card>
-            <Card title={`Performance benchmarks (${d.benchmarks.length})`} info={`${d.definitions.benchmark} Benchmarks are not safety limits; limits stay in Thresholds.`}>
+            <Card title={`Performance benchmarks (${d.benchmarks.length})`} info={`${d.definitions.benchmark} Benchmarks are not safety limits; limits stay in Targets & limits and Ratings & sensors.`}>
                 {editBtn('benchmark')}
                 {d.benchmarks.length ? <table className="ra-table"><thead><tr><th>Metric</th><th>Value</th><th>Applies to</th><th>Approval</th><th>Effective from</th><th>Source</th></tr></thead>
                     <tbody>{d.benchmarks.map((b, i) => <tr key={i}><td>{b.label}</td><td>{fmt(b.value, 1)} {d.benchmark_metrics[b.metric]?.unit}</td><td>{b.hole}{b.hole_size_in ? ` · ${fmt(b.hole_size_in, 3)}"` : ''}</td>
                         <td><Badge tone={b.approval === 'approved' ? 'ok' : 'muted'}>{b.approval === 'approved' ? 'approved — applied' : 'draft — not applied'}</Badge></td><td>{fmtTime(b.from, true)}</td><td className="ra-evidence">{b.source}{b.simulated ? ' (simulated)' : ''}</td></tr>)}</tbody></table>
-                    : <Empty>No benchmarks. Rig-performance ILT uses the single targets in Thresholds if set; otherwise ILT is not calculated.</Empty>}
+                    : <Empty>No benchmarks. Rig-performance ILT uses the single targets in Targets & limits if set; otherwise ILT is not calculated.</Empty>}
             </Card>
             {mode === 'demo' ? <Card title="Import from file"><p className="ra-foot">Demo mode shows simulated records only. Exit demo mode to enter or import real well data.</p></Card>
                 : sel.well ? <WmImport well={sel.well} canEdit={canEdit} /> : <Card title="Import from file"><Empty>Select a well.</Empty></Card>}

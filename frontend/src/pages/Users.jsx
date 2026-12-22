@@ -214,7 +214,7 @@ function InfoCell({ label, value, mono }) {
     return (
         <div>
             <span className="text-xs text-gray-500 block">{label}</span>
-            <span className={`text-sm text-gray-300 truncate block ${mono ? 'font-mono' : ''}`}>{value || '—'}</span>
+            <span className={`text-sm text-gray-300 truncate block ${mono ? 'font-mono' : ''}`}>{value || '--'}</span>
         </div>
     );
 }

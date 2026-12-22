@@ -231,5 +231,5 @@ def compute(state: Dict[str, Any]) -> Dict[str, Any]:
             ca = qs / (qs + q * rt) if rt > 0 else 1.0
             out.update({"cuttings_rate_gpm": round(qs, 2), "cuttings_conc_pct": round(100 * ca, 2)})
     else:
-        out["cleaning_missing"] = "cuttings size and density (Configure > Thresholds > Hole cleaning)"
+        out["cleaning_missing"] = "cuttings size and density (Configure › Targets & limits › Hole cleaning)"
     return out

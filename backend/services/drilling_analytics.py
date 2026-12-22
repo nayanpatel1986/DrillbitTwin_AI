@@ -829,7 +829,7 @@ def mse_psi(entry: Dict[str, Any], cfg: Dict[str, Any]) -> Optional[float]:
     wob, rpm, torque, rop = entry.get("wob"), entry.get("rpm"), entry.get("torque"), entry.get("rop")
     if not d or not unit or None in (wob, rpm, torque, rop) or rop <= 0:
         return None
-    if cfg.get("_mse_units_ok") is False:      # real mode: WOB / RPM units not engineering-confirmed (Configure › Data source)
+    if cfg.get("_mse_units_ok") is False:      # real mode: WOB / RPM units not engineering-confirmed (Configure › Ratings & sensors)
         return None
     wob_lbf = wob * 2204.62  # metric tonne -> lbf
     torque_ftlbf = {"kNm": 737.562, "daNm": 7.37562, "Nm": 0.737562, "ft-lbf": 1.0}[unit] * torque

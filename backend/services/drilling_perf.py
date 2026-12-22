@@ -473,9 +473,9 @@ def build(rows, ops, analysis, records, programme, cfg, anomaly, hr, wave, offse
     cur["drill_share_pct"] = _r(100 * (rop.get("drilling_s") or 0) / covered, 1) if covered else None
     reasons = {}
     if not tqf:
-        reasons["torque"] = "Torque tag unit not verified (Configure › Thresholds › Depth, ROP & MSE)."
+        reasons["torque"] = "Torque tag unit not verified (Configure › Ratings & sensors)."
     if cur["mse_mpa"] is None:
-        reasons["mse"] = reasons.get("torque") or ("WOB and RPM units are not engineering-confirmed (Configure › Data source › Sensor unit verification)."
+        reasons["mse"] = reasons.get("torque") or ("WOB and RPM units are not engineering-confirmed (Configure › Ratings & sensors › Sensor unit verification)."
                                                     if cfg.get("_mse_units_ok") is False else "Needs rotary drilling with bit size (bit record) in the last 30 min of drilling.")
     if cur["doc"] is None:
         reasons["doc"] = "Needs rotary drilling (RPM >= threshold) in the last 30 min of drilling."
