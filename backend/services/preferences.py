@@ -1,21 +1,35 @@
-from fastapi import APIRouter, Depends, HTTPException, Body
+import json
+from typing import Any
+
+from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy.orm import Session
+
+from auth.router import get_current_user
 from database import get_db
 from db_models import SystemPreference, User
-from auth.router import get_current_user
 from services.websocket_server import ws_manager
-from typing import Dict, Any
-import json
 
 router = APIRouter(prefix="/preferences", tags=["preferences"])
 
-def require_admin(current_user: User = Depends(get_current_user)):
-    if current_user.role != "admin":
-        raise HTTPException(status_code=403, detail="Admin access required")
-    return current_user
+# The table behind this endpoint also holds the central-sync device token, camera passwords and engineering settings.
+# Those have their own endpoints with their own permission checks. Only screen layouts and labels may pass through here;
+# any other key is refused, so a new server-side setting is private unless someone lists it.
+SCREEN_KEYS = frozenset({
+    "rig_name",
+    "drillingTwinUnits_v1",
+    "edr-global-preferences",
+})
+SCREEN_KEY_PREFIXES = ("drillingTwinLayout_", "camera_dashboard", "drilling_overview", "edr-", "edr_", "drillbit.edr")
+
+
+def require_screen_key(key: str) -> str:
+    if key in SCREEN_KEYS or key.startswith(SCREEN_KEY_PREFIXES):
+        return key
+    raise HTTPException(status_code=403, detail="This setting is not a screen preference")
+
 
 @router.get("/{key}")
-def get_preference(key: str, db: Session = Depends(get_db)):
+def get_preference(key: str = Depends(require_screen_key), db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     pref = db.query(SystemPreference).filter(SystemPreference.key == key).first()
     if pref:
         try:
@@ -24,34 +38,35 @@ def get_preference(key: str, db: Session = Depends(get_db)):
             return {"key": key, "value": pref.value}
     return {"key": key, "value": None}
 
+
 @router.post("/{key}")
 async def set_preference(
-    key: str, 
-    value: Any = Body(...), 
+    key: str = Depends(require_screen_key),
+    value: Any = Body(...),
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user)
 ):
     pref = db.query(SystemPreference).filter(SystemPreference.key == key).first()
     val_str = json.dumps(value)
-    
+
     if pref:
         pref.value = val_str
     else:
         pref = SystemPreference(key=key, value=val_str)
         db.add(pref)
-        
+
     db.commit()
     db.refresh(pref)
-    
+
     # Broadcast preference update via WebSocket for real-time synchronization across all devices
     try:
-        await ws_manager.broadcast({
+        await ws_manager.broadcast_event({
             "_type": "preference_updated",
             "key": key,
             "value": value
         })
-    except Exception as e:
+    except Exception:
         # Prevent preference save failure if WebSocket broadcast fails
         pass
-        
+
     return {"key": pref.key, "value": value}

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, RotateCcw, Save, X } from 'lucide-react';
-import { getModbusDevices, writeModbusFloat } from '../api';
+import { getModbusDevices } from '../api';
+import { PlcWriteNotice, plcErrorText, usePlcWriteStatus, writePlcFloat } from '../plcWrite';
 import { convertUnitValue, getUnitFamily, readDisplayUnitPreferences, saveDisplayUnitPreference } from './displayUnits';
 
 const STROKE_REGISTER_FALLBACKS = {
@@ -43,6 +44,8 @@ const ParameterSettingsModal = ({
     const [keypadTarget, setKeypadTarget] = useState(null);
     const [keypadValue, setKeypadValue] = useState('');
     const [daq10DeviceId, setDaq10DeviceId] = useState(deviceId || null);
+    const canCommandPlc = ['WOB', 'WOH', 'HookLoad', 'STROKES1', 'STROKES2', 'TOT_STRK'].includes(paramKey);
+    const plc = usePlcWriteStatus(canCommandPlc);
     const [daq10StrokeRegisters, setDaq10StrokeRegisters] = useState(STROKE_REGISTER_FALLBACKS);
 
     const openKeypad = (field, label) => {
@@ -144,10 +147,13 @@ const ParameterSettingsModal = ({
 
     const getLiveNumber = (...keys) => {
         for (const key of keys) {
-            const value = Number(liveData?.[key]);
+            const raw = liveData?.[key];
+            if (raw === null || raw === undefined || raw === '') continue;
+            const value = Number(raw);
             if (Number.isFinite(value)) return value;
         }
-        return 0;
+        // Sending 0 for a reading that is missing would overwrite a good total on the PLC.
+        throw new Error('The live reading is missing, so nothing was sent.');
     };
 
     const inputClass =
@@ -245,20 +251,21 @@ const ParameterSettingsModal = ({
                         </div>
 
                         <div className="mt-2 space-y-4">
+                            {canCommandPlc && <PlcWriteNotice status={plc} />}
                              {['WOB', 'WOH', 'HookLoad'].includes(paramKey) && (
                                 <div className="space-y-3">
                                     <button
-                                        disabled={!daq10DeviceId}
+                                        disabled={!plc.enabled || !daq10DeviceId}
                                         onClick={async () => {
                                             try {
                                                 const targetDeviceId = daq10DeviceId;
                                                 if (!targetDeviceId) throw new Error('DAQ-10 Modbus device not found');
-                                                const currentHkld = liveData?.HookLoad || liveData?.WOH || 0;
+                                                const currentHkld = getLiveNumber('HookLoad', 'WOH');
                                                 // Ch 98: Bit Wt 0 Off Bottom -> Address 1196
-                                                await writeModbusFloat(targetDeviceId, 1196, currentHkld);
+                                                await writePlcFloat(targetDeviceId, 1196, currentHkld);
                                                 alert(`WOB Zeroed! Baseline set to ${currentHkld.toFixed(1)} ${unit}`);
                                             } catch (err) {
-                                                alert(`Failed to Zero WOB: ${err.response?.data?.detail || err.message}`);
+                                                alert(`Failed to Zero WOB: ${plcErrorText(err)}`);
                                             }
                                         }}
                                         className="flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-600 py-4 text-sm font-black uppercase tracking-tighter text-white shadow-lg shadow-cyan-900/20 transition-all hover:bg-cyan-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
@@ -268,16 +275,16 @@ const ParameterSettingsModal = ({
                                     </button>
                                     
                                     <button
-                                        disabled={!daq10DeviceId}
+                                        disabled={!plc.enabled || !daq10DeviceId}
                                         onClick={async () => {
                                             try {
                                                 const targetDeviceId = daq10DeviceId;
                                                 if (!targetDeviceId) throw new Error('DAQ-10 Modbus device not found');
                                                 // Ch 116: Bit on Bottom Reset -> Address 1232
-                                                await writeModbusFloat(targetDeviceId, 1232, 1.0);
+                                                await writePlcFloat(targetDeviceId, 1232, 1.0);
                                                 alert(`Bit on Bottom Reset trigger sent!`);
                                             } catch (err) {
-                                                alert(`Failed to Reset Bit on Bottom: ${err.response?.data?.detail || err.message}`);
+                                                alert(`Failed to Reset Bit on Bottom: ${plcErrorText(err)}`);
                                             }
                                         }}
                                         className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-600 py-4 text-sm font-black uppercase tracking-tighter text-white shadow-lg shadow-orange-900/20 transition-all hover:bg-orange-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
@@ -290,7 +297,7 @@ const ParameterSettingsModal = ({
 
                             {(paramKey === 'STROKES1' || paramKey === 'STROKES2' || paramKey === 'TOT_STRK') && (
                                 <button
-                                    disabled={!daq10DeviceId}
+                                    disabled={!plc.enabled || !daq10DeviceId}
                                     onClick={async () => {
                                         try {
                                             const targetDeviceId = daq10DeviceId;
@@ -302,29 +309,23 @@ const ParameterSettingsModal = ({
 
                                             if (paramKey === 'STROKES1') {
                                                 const strokes2Val = getLiveNumber('PumpStrokes2', 'STROKES2');
-                                                await Promise.all([
-                                                    writeModbusFloat(targetDeviceId, strokes1Address, 0.0),
-                                                    writeModbusFloat(targetDeviceId, totalStrokesAddress, strokes2Val)
-                                                ]);
+                                                await writePlcFloat(targetDeviceId, strokes1Address, 0.0);
+                                                await writePlcFloat(targetDeviceId, totalStrokesAddress, strokes2Val);
                                             } else if (paramKey === 'STROKES2') {
                                                 const strokes1Val = getLiveNumber('PumpStrokes1', 'STROKES1');
-                                                await Promise.all([
-                                                    writeModbusFloat(targetDeviceId, strokes2Address, 0.0),
-                                                    writeModbusFloat(targetDeviceId, totalStrokesAddress, strokes1Val)
-                                                ]);
+                                                await writePlcFloat(targetDeviceId, strokes2Address, 0.0);
+                                                await writePlcFloat(targetDeviceId, totalStrokesAddress, strokes1Val);
                                             } else if (paramKey === 'TOT_STRK') {
-                                                await Promise.all([
-                                                    writeModbusFloat(targetDeviceId, strokes1Address, 0.0),
-                                                    writeModbusFloat(targetDeviceId, strokes2Address, 0.0),
-                                                    writeModbusFloat(targetDeviceId, totalStrokesAddress, 0.0)
-                                                ]);
+                                                await writePlcFloat(targetDeviceId, strokes1Address, 0.0);
+                                                await writePlcFloat(targetDeviceId, strokes2Address, 0.0);
+                                                await writePlcFloat(targetDeviceId, totalStrokesAddress, 0.0);
                                             }
                                             
                                             // Save the current config and close the settings modal automatically
                                             localStorage.setItem(storageKey, JSON.stringify(config));
                                             onClose();
                                         } catch (err) {
-                                            alert(`Failed to reset: ${err.response?.data?.detail || err.message}`);
+                                            alert(`Failed to reset: ${plcErrorText(err)}`);
                                         }
                                     }}
                                     className="flex w-full items-center justify-center gap-2 rounded-xl bg-red-600 py-4 text-sm font-black uppercase tracking-tighter text-white shadow-lg shadow-red-900/20 transition-all hover:bg-red-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"

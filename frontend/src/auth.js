@@ -45,9 +45,14 @@ function decodeJwtPayload(token) {
     }
 }
 
+/** One spelling for a role, however an older database wrote it: 'Admin', ' viewer ', 'UserRole.OPERATOR'. */
+export function normalizeRole(role) {
+    return String(role ?? '').trim().toLowerCase().replace(/^userrole\./, '');
+}
+
 export function getRoleFromToken(token) {
     const payload = decodeJwtPayload(token);
-    const role = payload?.role?.toLowerCase();
+    const role = normalizeRole(payload?.role);
     return ROLE_PRIORITY[role] !== undefined ? role : 'viewer';
 }
 
@@ -63,7 +68,7 @@ export function getStoredRole() {
 export function storeAuthSession({ access_token, username, role }) {
     safeStorageSet('token', access_token);
     safeStorageSet('user', username);
-    safeStorageSet('role', role || getRoleFromToken(access_token));
+    safeStorageSet('role', normalizeRole(role) || getRoleFromToken(access_token));
 }
 
 export function clearAuthSession() {
@@ -77,17 +82,17 @@ export function hasStoredToken() {
 }
 
 export function isAdmin(role) {
-    return role === 'admin';
+    return normalizeRole(role) === 'admin';
 }
 
 export function canAccessCalibration(role) {
-    return role === 'admin' || role === 'operator';
+    return isAdmin(role) || isOperator(role);
 }
 
 export function isOperator(role) {
-    return (role || '').trim().toLowerCase() === 'operator';
+    return normalizeRole(role) === 'operator';
 }
 
 export function isViewer(role) {
-    return (role || '').trim().toLowerCase() === 'viewer';
+    return normalizeRole(role) === 'viewer';
 }

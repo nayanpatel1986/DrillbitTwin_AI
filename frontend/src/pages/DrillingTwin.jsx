@@ -2,11 +2,14 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { AreaChart, Area, LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, BarChart, Bar, Cell, PieChart, Pie, Legend, LabelList } from 'recharts';
 import { Flame, AlertTriangle, Zap, Target, X, RefreshCw, ChevronRight, Activity, Settings, ArrowDownCircle, MapPin } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { getRigData, peekRigData, writeModbusCoil, writeModbusFloat, getPreference, setPreference } from '../api';
+import { getRigData, peekRigData, getPreference, setPreference } from '../api';
 import RadialGauge from '../components/RadialGauge';
 import { availableTelemetry, formatReading, slipsState, withHistoryGaps } from '../telemetry';
 import { ResponsiveGridLayout } from 'react-grid-layout';
 import SinglePointModal from '../components/SinglePointModal';
+import TwinstopSettingsModal from '../components/TwinstopSettingsModal';
+import { useRigHooter } from '../plcWrite';
+import { playAlarmTone } from '../alarmTone';
 import ParameterSettingsModal, { getAlarmColorClass } from '../components/ParameterSettingsModal';
 import NumericKeypad from '../components/NumericKeypad';
 import { convertUnitValue, DisplayUnitMenu, getUnitFamily, readDisplayUnitPreferences, saveDisplayUnitPreference } from '../components/displayUnits';
@@ -457,36 +460,6 @@ export default function DrillingTwin() {
     // ── Alarm Audio Engine (Web Audio API — no external files needed) ──────────
     const alarmAudioRef = useRef(null);   // holds the repeating interval ID
 
-    const playAlarmTone = (isCritical) => {
-        try {
-            const ctx = new (window.AudioContext || window.webkitAudioContext)();
-            const beep = (startTime, freq, duration) => {
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                osc.type = 'square';
-                osc.frequency.setValueAtTime(freq, startTime);
-                gain.gain.setValueAtTime(0.18, startTime);
-                gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
-                osc.start(startTime);
-                osc.stop(startTime + duration);
-            };
-
-            const now = ctx.currentTime;
-            if (isCritical) {
-                // Two short urgent beeps — HH / LL
-                beep(now,        1200, 0.12);
-                beep(now + 0.18, 1200, 0.12);
-            } else {
-                // Single soft beep — H / L
-                beep(now, 800, 0.18);
-            }
-        } catch (e) {
-            // AudioContext blocked or unavailable — silently skip
-        }
-    };
-
     useEffect(() => {
         // Clear any previous alarm interval
         if (alarmAudioRef.current) {
@@ -508,32 +481,7 @@ export default function DrillingTwin() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [activeAlarms.length, alarmsAck]);
 
-    // ── Physical Hardware Hooter Synchronization ──────────────────────────
-    const physicalHooterStateRef = useRef(false);
-
-    useEffect(() => {
-        const isAlarmActive = activeAlarms.length > 0 && !alarmsAck;
-        
-        // Only send update if the state has changed locally
-        if (isAlarmActive !== physicalHooterStateRef.current) {
-            const syncHooter = async () => {
-                try {
-                    const response = await fetch('/api/modbus/twinstop/hooter-sync', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ active: isAlarmActive })
-                    });
-                    const result = await response.json();
-                    if (result.status === 'ok') {
-                        physicalHooterStateRef.current = isAlarmActive;
-                    }
-                } catch (error) {
-                    console.error('Failed to sync physical hooter:', error);
-                }
-            };
-            syncHooter();
-        }
-    }, [activeAlarms.length, alarmsAck]);
+    const hooterProblem = useRigHooter(activeAlarms.length > 0 && !alarmsAck);
 
     // Helper to render widget content based on type
     const renderWidgetContent = (w) => {
@@ -1194,6 +1142,7 @@ export default function DrillingTwin() {
         <div className="w-full flex-1 flex flex-col relative transition-colors duration-500 overflow-hidden min-h-0" style={{ backgroundColor: bgTheme }}>
 
             {/* ── LIVE ALARM BAR ─────────────────────────────────────────────── */}
+            {hooterProblem && <div role="alert" className="fixed left-1/2 top-3 z-[90] -translate-x-1/2 rounded-lg border border-amber-500/50 bg-amber-950 px-4 py-2 text-sm font-semibold text-amber-100 shadow-xl">{hooterProblem}</div>}
             {activeAlarms.length > 0 && !alarmsAck && (
                 <div className="relative overflow-hidden border-b border-red-500/40 bg-black/80 backdrop-blur-sm"
                      style={{ animation: 'none' }}>
@@ -1331,148 +1280,3 @@ export default function DrillingTwin() {
             )}        </div>
     );
 }
-
-const TwinstopSettingsModal = ({ isOpen, onClose, data }) => {
-    const [values, setValues] = useState({
-        crown: '',
-        floor: '',
-        offset: '',
-        air: ''
-    });
-    const [isUpdating, setIsUpdating] = useState(false);
-
-    const [keypadOpen, setKeypadOpen] = useState(false);
-    const [keypadField, setKeypadField] = useState('');
-    const [keypadLabel, setKeypadLabel] = useState('');
-
-    const fieldAddrMap = {
-        crown: 2308,
-        floor: 2306,
-        offset: 2312,
-        air: 2318
-    };
-
-    // Pre-populate values when modal opens or telemetry data changes
-    useEffect(() => {
-        if (isOpen) {
-            setValues({
-                crown: data.Crownomatic !== undefined && data.Crownomatic !== null ? data.Crownomatic.toString() : '',
-                floor: data.Flooromatic !== undefined && data.Flooromatic !== null ? data.Flooromatic.toString() : '',
-                offset: data.AlarmOffset !== undefined && data.AlarmOffset !== null ? data.AlarmOffset.toString() : '',
-                air: data.AirPressureSetPoint !== undefined && data.AirPressureSetPoint !== null ? data.AirPressureSetPoint.toString() : ''
-            });
-        }
-    }, [isOpen, data]);
-
-    if (!isOpen) return null;
-
-    const openKeypad = (field, label) => {
-        setKeypadField(field);
-        setKeypadLabel(label);
-        setKeypadOpen(true);
-    };
-
-    const handleKeypadAccept = async (value) => {
-        const valStr = value.toString();
-        setValues(prev => ({ ...prev, [keypadField]: valStr }));
-        setKeypadOpen(false);
-
-        const val = parseFloat(valStr);
-        if (isNaN(val)) return alert("Please enter a valid number");
-
-        const address = fieldAddrMap[keypadField];
-        setIsUpdating(true);
-        try {
-            await writeModbusFloat(34, address, val, null);
-        } catch (err) {
-            console.error(err);
-            alert(`Failed to update ${keypadField}: ${err.response?.data?.detail || err.message}`);
-        } finally {
-            setIsUpdating(false);
-        }
-    };
-
-    const handleUpdate = async (type, address) => {
-        const val = parseFloat(values[type]);
-        if (isNaN(val)) return alert("Please enter a valid number");
-
-        setIsUpdating(true);
-        try {
-            // Using device_id 34 for DAQ-10 PLC
-            await writeModbusFloat(34, address, val, null);
-            alert(`${type.toUpperCase()} updated successfully!`);
-        } catch (err) {
-            console.error(err);
-            alert(`Failed to update ${type}: ${err.response?.data?.detail || err.message}`);
-        } finally {
-            setIsUpdating(false);
-        }
-    };
-
-    return (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-300">
-            <div className="bg-nov-card border border-nov-border rounded-2xl w-full max-w-md overflow-hidden shadow-2xl relative">
-                <div className="p-4 border-b border-nov-border flex items-center justify-between bg-white/5">
-                    <div className="flex items-center gap-2">
-                        <Settings className="w-5 h-5 text-cyan-400" />
-                        <span className="text-sm font-black text-white uppercase tracking-widest">Twinstop Setpoints</span>
-                    </div>
-                    <button onClick={onClose} className="p-1 hover:bg-white/10 rounded-lg transition-colors">
-                        <X className="w-5 h-5 text-gray-400" />
-                    </button>
-                </div>
-                
-                <div className="p-6 space-y-6">
-                    {/* Demo Mode Toggle Removed */}
-                    {[
-                        { id: 'crown', label: 'Crownomatic', addr: 2308, field: 'Crownomatic', unit: 'm' },
-                        { id: 'floor', label: 'Flooromatic', addr: 2306, field: 'Flooromatic', unit: 'm' },
-                        { id: 'offset', label: 'Alarm Offset', addr: 2312, field: 'AlarmOffset', unit: 'm' },
-                        { id: 'air', label: 'Air Pressure Set Point', addr: 2318, field: 'AirPressureSetPoint', unit: 'psi' }
-                    ].map((item) => (
-                        <div key={item.id} className="space-y-2">
-                            <div className="flex justify-between items-center px-1">
-                                <span className="text-[10px] text-gray-500 font-black uppercase tracking-widest">{item.label}</span>
-                                <span className="text-xs text-cyan-400 font-bold">CURRENT: {formatReading(data[item.field], 2)}{item.unit}</span>
-                            </div>
-                            <div className="flex gap-2">
-                                <input 
-                                    type="text"
-                                    value={values[item.id]}
-                                    placeholder="Enter value"
-                                    readOnly
-                                    onClick={() => openKeypad(item.id, item.label)}
-                                    onFocus={(e) => e.target.blur()}
-                                    className="flex-1 bg-[#0f172a] border border-white/5 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-500/50 transition-colors cursor-pointer select-none font-mono"
-                                />
-                                <button 
-                                    onClick={() => handleUpdate(item.id, item.addr)}
-                                    disabled={isUpdating}
-                                    className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-[10px] font-black text-white uppercase tracking-wider rounded-lg transition-colors active:scale-95"
-                                >
-                                    Update
-                                </button>
-                            </div>
-                        </div>
-                    ))}
-                </div>
-                
-                <div className="p-4 bg-white/5 border-t border-white/5 text-center">
-                    <p className="text-[10px] text-gray-600 font-bold uppercase tracking-tight">Warning: Setpoints affect rig safety shutdown logic.</p>
-                </div>
-            </div>
-
-            <NumericKeypad
-                isOpen={keypadOpen}
-                title="TWINSTOP SETPOINTS"
-                fieldLabel={keypadLabel}
-                initialValue={values[keypadField] || ''}
-                unit={keypadField === 'air' ? 'psi' : 'm'}
-                onAccept={handleKeypadAccept}
-                onCancel={() => setKeypadOpen(false)}
-            />
-        </div>
-    );
-};
-
-

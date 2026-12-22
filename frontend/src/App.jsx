@@ -5,8 +5,9 @@ import WellManager from './components/WellManager'
 import HomeModuleNav from './components/HomeModuleNav'
 import ViewerTwin from './pages/ViewerTwin';
 
-import { clearAuthSession, getStoredRole, hasStoredToken, isAdmin, isOperator, isViewer, storeAuthSession } from './auth';
-import { loginUser, whenNetworkQuiet } from './api';
+import { clearAuthSession, getStoredRole, hasStoredToken, isAdmin, isOperator, isViewer, normalizeRole, storeAuthSession } from './auth';
+import { kioskLogin, whenNetworkQuiet } from './api';
+import { PlcPinHost } from './plcWrite';
 import ongcLogo from './assets/ongc_logo.png';
 
 function lazyWithPreload(factory) {
@@ -70,10 +71,10 @@ function AutoLogin({ setAuth, setRole }) {
 
         const doLogin = async () => {
             try {
-                const data = await loginUser('Driller', 'operator123');
+                const data = await kioskLogin();
                 setLoginData(data);
             } catch (err) {
-                setError('Auto-login failed. Backend may be unreachable or Driller account missing.');
+                setError(err?.response?.data?.detail || 'The server could not be reached. Please sign in when it is back.');
             }
         };
         doLogin();
@@ -85,7 +86,7 @@ function AutoLogin({ setAuth, setRole }) {
         if (timerFinished && loginData) {
             storeAuthSession(loginData);
             setAuth(true);
-            setRole(loginData.role);
+            setRole(normalizeRole(loginData.role));
             window.location.href = '/';
         }
     }, [timerFinished, loginData, setAuth, setRole]);
@@ -212,7 +213,7 @@ function AppShell({ role, handleLogout }) {
     const isTwinPage = location.pathname === '/twin' || location.pathname === '/viewer-twin' || location.pathname === '/';
     const isEdrPage  = location.pathname === '/edr';
     const isDrillingOverviewPage = location.pathname === '/drilling-overview';
-    const isScrollableMode = role === 'admin' || role === 'viewer';
+    const isScrollableMode = isAdmin(role) || isViewer(role);
     const contentPaddingClass = isHomePage
         ? 'min-h-0 p-0 overflow-y-auto custom-scrollbar'
         : isDrillingOverviewPage
@@ -322,6 +323,7 @@ function AppShell({ role, handleLogout }) {
                     </Suspense>
                 </div>
                 {!isHomePage && <Suspense fallback={null}><AskPanel /></Suspense>}
+                <PlcPinHost />
             </main>
         </div>
     );

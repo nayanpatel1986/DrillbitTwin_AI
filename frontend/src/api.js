@@ -55,6 +55,9 @@ export function whenNetworkQuiet() {
     });
 }
 
+/** Signs the rig PC's own screen in. The server decides whether this computer may do that; no password lives here. */
+export const kioskLogin = async () => (await api.post('/auth/kiosk-login')).data;
+
 export const loginUser = async (username, password) => {
     const formData = new FormData();
     formData.append('username', username);
@@ -248,34 +251,6 @@ export const toggleModbusDevice = async (id) => {
 
 export const bulkUpdateRegisters = async (deviceId, registers) => {
     const response = await api.put(`/modbus-config/${deviceId}/registers/bulk`, registers);
-    return response.data;
-}
-
-// ── Modbus Control ──────────────────────────────────────────
-export const writeModbusCoil = async (deviceId, address, value, pin = null) => {
-    const headers = pin ? { 'X-Safety-PIN': pin } : {};
-    const response = await api.post('/modbus/write-coil', 
-        { device_id: deviceId, address, value },
-        { headers }
-    );
-    return response.data;
-}
-
-export const writeModbusRegister = async (deviceId, address, value, pin = null) => {
-    const headers = pin ? { 'X-Safety-PIN': pin } : {};
-    const response = await api.post('/modbus/write-register', 
-        { device_id: deviceId, address, value },
-        { headers }
-    );
-    return response.data;
-}
-
-export const writeModbusFloat = async (deviceId, address, value, pin = null) => {
-    const headers = pin ? { 'X-Safety-PIN': pin } : {};
-    const response = await api.post('/modbus/write-float', 
-        { device_id: deviceId, address, value },
-        { headers }
-    );
     return response.data;
 }
 

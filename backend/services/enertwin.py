@@ -17,7 +17,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener, Requ
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from auth.router import get_current_user
+from auth.router import get_current_user, role_of
 from services.enertwin_dgb import DGB_UID, dgb_query
 
 UTC = timezone.utc
@@ -37,7 +37,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def read_access(user=Depends(get_current_user)):
-    if not user.is_active or user.role not in {"admin", "viewer"}:
+    if not user.is_active or role_of(user) not in {"admin", "viewer"}:
         raise HTTPException(403, "EnerTwin access denied")
 
 

@@ -612,7 +612,7 @@ async def realtime_websocket(websocket: WebSocket):
     await websocket_endpoint(websocket)
 
 @app.get("/ws/stats")
-async def websocket_stats():
+async def websocket_stats(_: User = Depends(get_current_user)):
     return ws_manager.get_stats()
 
 if __name__ == "__main__":

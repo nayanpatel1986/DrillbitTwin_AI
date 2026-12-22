@@ -34,6 +34,8 @@ http {
         location /api/ {
             proxy_pass http://127.0.0.1:@APIPORT@/;
             proxy_set_header Host $host;
+            # Always overwritten here, so a client cannot claim another address (used by the rig PC's automatic sign-in).
+            proxy_set_header X-Real-IP $remote_addr;
             proxy_read_timeout 120s;
             # Live data, history and login replies must never be reused from a browser cache.
             add_header Cache-Control "no-store" always;

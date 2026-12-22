@@ -82,11 +82,9 @@ test('Ten-minute outage is a visible null gap, never idle/productive/NPT', () =>
 test('Valid aggregate sampling does not create false outage markers', () => {
     assert.equal(withHistoryGaps([{ timestamp: 1000000 }, { timestamp: 1030000, _sample_interval_ms: 30000 }]).length, 2);
 });
-test('Unverified and fractional activity codes are not guessed or rounded', () => {
-    for (const raw of [0,1,2,3,4,5,6,7,3.5,1065353216]) {
-        assert.equal(activityState(raw).code, 'UNKNOWN');
-        assert.equal(activityState(raw).rawCode, raw);
-    }
+test('Only activity codes confirmed by the rig are named; others are not guessed or rounded', () => {
+    assert.deepEqual([0, 1, 2].map(code => activityState(code).code), ['TRIP_IN', 'DRILLING', 'TRIP_OUT']);
+    for (const value of [3, 7, 0.5, 1.4, -1, null, 'x']) assert.equal(activityState(value).code, 'UNKNOWN', String(value));
 });
 test('Counters: reset-aware increments, zero, and missing sample invalidation', () => {
     assert.equal(resetAwareDelta([100,110,3,8]), 18);

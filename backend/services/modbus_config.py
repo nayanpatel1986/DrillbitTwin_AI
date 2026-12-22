@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from database import get_db
 from db_models import ModbusDevice, ModbusRegister, User
-from auth.router import get_current_user
+from auth.router import get_current_user, role_of
 from pydantic import BaseModel
 from typing import Optional, List
 from datetime import datetime
@@ -342,7 +342,7 @@ def _assign_generator_slot(db, device, requested=None):
 
 
 def require_admin(current_user: User = Depends(get_current_user)):
-    if current_user.role != "admin":
+    if role_of(current_user) != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     return current_user
 
@@ -460,7 +460,7 @@ def bulk_update_registers(
 import socket
 
 @router.get("/status")
-def get_modbus_status(db: Session = Depends(get_db)):
+def get_modbus_status(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     """Check connectivity to all enabled Modbus devices via a fast TCP connection ping."""
     devices = db.query(ModbusDevice).filter(ModbusDevice.is_enabled == True).all()
     status_map = {}

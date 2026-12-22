@@ -40,7 +40,7 @@ with SessionLocal() as db:
 headers = {'Authorization': 'Bearer ' + token}
 login = requests.post(base + '/api/auth/login', data={
     'username': config.get('ADMIN_USERNAME', 'Drillbit_Twin'),
-    'password': config.get('ADMIN_PASSWORD', 'Ongc@123'),
+    'password': config['ADMIN_PASSWORD'],
 }, timeout=15)
 login.raise_for_status()
 assert login.json().get('access_token'), 'Login did not return a token'

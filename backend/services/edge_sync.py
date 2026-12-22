@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from auth.router import get_current_user
+from auth.router import get_current_user, role_of
 from database import get_db
 from db_models import SystemPreference, User
 from services.analytics import engine as analytics_engine
@@ -44,7 +44,7 @@ class EtpConfigPayload(BaseModel):
 
 
 def require_admin(current_user: User = Depends(get_current_user)):
-    if current_user.role != "admin":
+    if role_of(current_user) != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     return current_user
 
@@ -146,7 +146,7 @@ def get_sync_status(_: User = Depends(get_current_user)):
 def get_sync_config(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     config = _load_pref_json(db, SYNC_CONFIG_KEY, DEFAULT_SYNC_CONFIG)
     return {
-        **config,
+        **{key: value for key, value in config.items() if key != "deviceToken"},
         "deviceTokenSet": bool(config.get("deviceToken")),
         **ca_status(),
     }
