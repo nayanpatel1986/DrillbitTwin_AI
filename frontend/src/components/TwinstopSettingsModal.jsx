@@ -5,18 +5,21 @@ import { PlcWriteNotice, plcErrorText, usePlcWriteStatus, writePlcFloat } from '
 import { formatReading } from '../telemetry';
 import NumericKeypad from './NumericKeypad';
 
+// No register address is written here. Each one comes from the saved register map, by the same name the current value is
+// read under, so the value shown and the value sent can never be two different registers. (Fixed addresses here used to
+// send the crown setpoint to the floor register and the floor setpoint to the crown register.)
 const SETPOINTS = [
-    { id: 'crown', label: 'Crown-o-matic', address: 2308, field: 'Crownomatic', unit: 'm' },
-    { id: 'floor', label: 'Floor-o-matic', address: 2306, field: 'Flooromatic', unit: 'm' },
-    { id: 'offset', label: 'Alarm offset', address: 2312, field: 'AlarmOffset', unit: 'm' },
-    { id: 'air', label: 'Air pressure set point', address: 2318, field: 'AirPressureSetPoint', unit: 'psi' },
+    { id: 'crown', label: 'Crown-o-matic', registers: ['CROWNOMATIC'], field: 'Crownomatic', unit: 'm' },
+    { id: 'floor', label: 'Floor-o-matic', registers: ['FLOOROMATIC', 'FLOROMATIC'], field: 'Flooromatic', unit: 'm' },
+    { id: 'offset', label: 'Alarm offset', registers: ['ALARAMOFFSET', 'ALARMOFFSET'], field: 'AlarmOffset', unit: 'm' },
+    { id: 'air', label: 'Air pressure set point', registers: ['AIR PRESSURE SET POINT'], field: 'AirPressureSetPoint', unit: 'psi' },
 ];
 const EMPTY = { crown: '', floor: '', offset: '', air: '' };
 
 /** Crown/floor setpoints. The keypad only fills the box: a value is sent when, and only when, "Send" is pressed. */
 export default function TwinstopSettingsModal({ isOpen, onClose, data }) {
     const [values, setValues] = useState(EMPTY);
-    const [deviceId, setDeviceId] = useState(null);
+    const [device, setDevice] = useState(null);
     const [busy, setBusy] = useState(null);
     const [message, setMessage] = useState(null);
     const [keypad, setKeypad] = useState(null);
@@ -32,8 +35,8 @@ export default function TwinstopSettingsModal({ isOpen, onClose, data }) {
         setValues(Object.fromEntries(SETPOINTS.map(item => [item.id, latest.current?.[item.field] == null ? '' : String(latest.current[item.field])])));
         setMessage(null);
         getModbusDevices()
-            .then(devices => { if (live) setDeviceId((devices || []).find(device => device.device_type === 'daq10')?.id ?? null); })
-            .catch(() => { if (live) setDeviceId(null); });
+            .then(devices => { if (live) setDevice((devices || []).find(item => item.device_type === 'daq10') ?? null); })
+            .catch(() => { if (live) setDevice(null); });
         return () => { live = false; };
     }, [isOpen]);
 
@@ -43,8 +46,12 @@ export default function TwinstopSettingsModal({ isOpen, onClose, data }) {
         setBusy(item.id);
         setMessage(null);
         try {
-            if (deviceId == null) throw new Error('The DAQ-10 device is not configured. Nothing was sent.');
-            await writePlcFloat(deviceId, item.address, values[item.id]);
+            if (!device) throw new Error('The DAQ-10 device is not configured. Nothing was sent.');
+            const matches = (device.registers || []).filter(register => item.registers.includes(String(register.field_name).trim().toUpperCase()));
+            if (matches.length !== 1) throw new Error('This setpoint is not in the DAQ-10 register map exactly once. Nothing was sent.');
+            const [register] = matches;
+            const raw = (Number(values[item.id]) - (register.offset || 0)) / (register.scale || 1);
+            await writePlcFloat(device.id, register.address, raw);
             setMessage({ ok: true, text: `${item.label} ${values[item.id]} ${item.unit} sent. Check that the current value changes.` });
         } catch (error) {
             setMessage({ ok: false, text: `${item.label}: ${plcErrorText(error)}` });
