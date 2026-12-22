@@ -7,6 +7,7 @@ import pandas as pd
 from sqlalchemy import text
 
 from database import engine, ensure_timescale_schema
+from services import native_history
 from services.telemetry_contract import DISCRETE_FIELDS, finite, record_quality
 
 
@@ -267,6 +268,10 @@ class TimescaleWrapper:
         """
         measurement = self._measurement(measurement)
         start, stop = self._utc(start), self._utc(stop)
+        native = native_history.run(engine, measurement, start, stop, bucket, fields, device_name, envelope=True)
+        if native is not None:
+            return {(epoch, name): {"vmin": vmin, "tmin": tmin, "vmax": vmax, "tmax": tmax, "vlast": vlast, "n": int(n)}
+                    for epoch, name, vmin, tmin, vmax, tmax, vlast, n in native}
         params = {"start": start, "stop": stop, "bucket": f"{int(bucket)} seconds"}
         device_clause = ""
         if device_name is not None:
@@ -304,6 +309,15 @@ class TimescaleWrapper:
 
     def _bucket_rows(self, start, stop, measurement, fields, device_name, bucket):
         """Bucketed AVG (last value for discrete fields) between start and stop: {bucket epoch seconds: row}."""
+        native = native_history.run(engine, measurement, start, stop, bucket, fields, device_name, discrete=DISCRETE_FIELDS)
+        if native is not None:
+            merged = {}
+            for epoch, name, value in native:
+                row = merged.get(epoch)
+                if row is None:
+                    row = merged[epoch] = {"time": datetime.fromtimestamp(epoch, timezone.utc).isoformat(), "_sample_interval_ms": bucket * 1000}
+                row[name] = round(value, 2)
+            return merged
         params = {"start": start, "stop": stop, "bucket": f"{bucket} seconds", "last_fields": list(DISCRETE_FIELDS)}
         device_clause = ""
         if device_name is not None:

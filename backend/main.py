@@ -1,3 +1,4 @@
+import asyncio
 from services.isolated_app_mode import configure as configure_isolated_app
 
 ISOLATED_TEST = configure_isolated_app()
@@ -21,6 +22,7 @@ from dotenv import load_dotenv
 
 # Analytics engine and WebSocket imports
 from services.analytics import engine as analytics_engine
+from services import native_history
 from services.websocket_server import ws_manager, websocket_endpoint
 
 # Router imports
@@ -178,6 +180,7 @@ async def startup_event():
             print('Power plant analytics started (isolated test).')
         return
     # Connect WebSocket manager to analytics engine
+    ws_manager.loop = asyncio.get_running_loop()
     analytics_engine.ws_manager = ws_manager
     db = SessionLocal()
     try:
@@ -604,7 +607,8 @@ app.include_router(rig_router)
 def health_check():
     return {
         "status": "ok", 
-        "live_mode": LIVE_MODE
+        "live_mode": LIVE_MODE,
+        "history_engine": native_history.status(),
     }
 
 @app.websocket("/ws/realtime")
