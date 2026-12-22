@@ -2,7 +2,7 @@
 // Layout follows the approved reference designs; every value comes from /analytics/drilling (data.drillstring,
 // data.series, data.latest). Measured vs estimated (model) values are labelled; missing inputs keep the panel
 // and show the reason.
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useId, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, LineChart, Pie, PieChart, ReferenceDot, ReferenceLine,
     ResponsiveContainer, Scatter, Tooltip, XAxis, YAxis, LabelList } from 'recharts';
@@ -38,6 +38,19 @@ const mmss = s => (isNum(s) ? `${String(Math.floor(Math.round(s) / 60)).padStart
 const hhmmss = s => (isNum(s) ? `${String(Math.floor(s / 3600)).padStart(2, '0')}:${mmss(s % 3600)}` : '--:--:--');
 const sgn = v => (isNum(v) && v > 0 ? '+' : '');
 
+/** The pixel size of an element, for drawings whose text must not stretch with the panel. */
+export function useBox(w, h) {
+    const ref = useRef(null);
+    const [box, setBox] = useState([w, h]);
+    useEffect(() => {
+        const watch = new ResizeObserver(([entry]) => { const { width, height } = entry.contentRect; if (width > 40 && height > 40) setBox([Math.round(width), Math.round(height)]); });
+        if (ref.current) watch.observe(ref.current);
+        return () => watch.disconnect();
+    }, []);
+    return [ref, ...box];
+}
+// low to high in one hue: a map of a quantity does not use red and green, which here mean alarm and normal
+export const heat = f => `hsl(203, 88%, ${Math.round(17 + 55 * Math.max(0, Math.min(1, f)))}%)`;
 export function useUnit() {
     const ref = useRef(null);
     const [u, setU] = useState(1);
@@ -88,8 +101,17 @@ function lastOf(arr, key) {
     return null;
 }
 
-// Time chart with up to two y axes and an end-value tag per line.
-export function TimeChart({ rows, span, domain, lines, u, yLeft, yRight, refs = [], digits = 1, legend = true, reversed = false, pad = 0.12 }) {
+// Time chart with an end-value tag per line. A second unit (yRight) gets its own panel over the same time axis, never a second scale on the same plot.
+export function TimeChart(props) {
+    const syncId = useId();
+    const { yRight, lines, refs = [] } = props;
+    if (!yRight) return <TimePanel {...props} />;
+    const only = (axis, list) => list.filter(x => (x.axis || 'l') === axis).map(x => ({ ...x, axis: 'l' }));
+    return <div className="ra-stack"><div><TimePanel {...props} lines={only('l', lines)} refs={only('l', refs)} hideTime syncId={syncId} /></div>
+        <div><TimePanel {...props} reversed={false} yLeft={yRight} lines={only('r', lines)} refs={only('r', refs)} syncId={syncId} /></div></div>;
+}
+
+function TimePanel({ rows, span, domain, lines, u, yLeft, refs = [], digits = 1, legend = true, reversed = false, pad = 0.12, hideTime = false, syncId }) {
     const fs = Math.max(10, Math.round(10 * u));
     const tags = lines.filter(l => l.tag !== false).map(l => ({ l, p: lastOf(rows, l.key) })).filter(x => x.p);
     // separate end tags on the same axis that would overlap (values closer than ~9% of the axis range)
@@ -106,13 +128,11 @@ export function TimeChart({ rows, span, domain, lines, u, yLeft, yRight, refs = 
     // leave room inside the plot for the end-value tags (like the reference) instead of overlapping the right axis
     const dom = tags.length ? [domain[0], domain[1] + (domain[1] - domain[0]) * pad] : domain;
     return <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={rows} margin={{ top: legend ? 4 : 10, right: 8, bottom: 0, left: 0 }}>
+        <ComposedChart data={rows} syncId={syncId} syncMethod="value" margin={{ top: legend ? 4 : 10, right: 8, bottom: hideTime ? 2 : 0, left: 0 }}>
             <CartesianGrid stroke={GRID} />
-            <XAxis dataKey="t" type="number" scale="time" domain={dom} allowDataOverflow tickFormatter={v => tickTime(v, span)} tick={{ fill: AXIS, fontSize: fs }} stroke={GRID} minTickGap={40 * u} />
+            <XAxis dataKey="t" type="number" scale="time" domain={dom} allowDataOverflow hide={hideTime} tickFormatter={v => tickTime(v, span)} tick={{ fill: AXIS, fontSize: fs }} stroke={GRID} minTickGap={40 * u} />
             <YAxis yAxisId="l" reversed={reversed} domain={yLeft?.domain || ['auto', 'auto']} allowDataOverflow={!!yLeft?.domain} width={44 * u} tick={{ fill: AXIS, fontSize: fs }} stroke={GRID}
-                label={yLeft?.label ? { value: yLeft.label, angle: -90, position: 'insideLeft', fill: AXIS, fontSize: fs, dx: 6, style: { textAnchor: 'middle' } } : undefined} />
-            {yRight && <YAxis yAxisId="r" orientation="right" domain={yRight.domain || ['auto', 'auto']} width={40 * u} tick={{ fill: AXIS, fontSize: fs }} stroke={GRID}
-                label={yRight.label ? { value: yRight.label, angle: 90, position: 'insideRight', fill: AXIS, fontSize: fs, style: { textAnchor: 'middle' } } : undefined} />}
+                label={yLeft?.label && !syncId ? { value: yLeft.label, angle: -90, position: 'insideLeft', fill: AXIS, fontSize: fs, dx: 6, style: { textAnchor: 'middle' } } : undefined} />
             <Tooltip contentStyle={TIP} labelFormatter={fmtMs} formatter={(v, n) => [isNum(v) ? fmt(v, digits) : v, n]} isAnimationActive={false} />
             {legend && <Legend verticalAlign="top" height={20 * u} iconType="square" iconSize={10} wrapperStyle={{ fontSize: fs }} />}
             {refs.map(r => <ReferenceLine key={r.label + r.y} yAxisId={r.axis || 'l'} y={r.y} stroke={r.color} strokeDasharray="4 3" label={{ value: r.label, fill: r.color, fontSize: fs, position: 'insideTopRight' }} />)}

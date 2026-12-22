@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X, ArrowDownCircle, MapPin, Check, Save } from 'lucide-react';
-import { getModbusDevices, writeModbusFloat } from '../api';
+import { getModbusDevices } from '../api';
+import { PlcWriteNotice, plcErrorText, usePlcWriteStatus, writePlcFloat } from '../plcWrite';
 import NumericKeypad from './NumericKeypad';
 
 const DEFAULT_DEPTH_CONFIG = {
@@ -11,6 +12,9 @@ const DEFAULT_DEPTH_CONFIG = {
     loaded: false
 };
 
+// No live reading: the box starts empty, so an unknown depth is never offered as 0.00.
+const readingOrBlank = (value) => (value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? '' : Number(value).toFixed(2));
+
 export default function SetDepthModal({ isOpen, onClose, currentDepth, currentBitDepth }) {
     const [depthVal, setDepthVal] = useState('');
     const [bitPosVal, setBitPosVal] = useState('');
@@ -18,6 +22,7 @@ export default function SetDepthModal({ isOpen, onClose, currentDepth, currentBi
     const [successMsg, setSuccessMsg] = useState('');
     const [errorMsg, setErrorMsg] = useState('');
     const [depthConfig, setDepthConfig] = useState(DEFAULT_DEPTH_CONFIG);
+    const plc = usePlcWriteStatus(isOpen);
 
     const [keypadOpen, setKeypadOpen] = useState(false);
     const [keypadField, setKeypadField] = useState('');
@@ -40,8 +45,8 @@ export default function SetDepthModal({ isOpen, onClose, currentDepth, currentBi
 
     useEffect(() => {
         if (isOpen) {
-            setDepthVal(Number.isFinite(Number(currentDepth)) ? Number(currentDepth).toFixed(2) : '0.00');
-            setBitPosVal(Number.isFinite(Number(currentBitDepth)) ? Number(currentBitDepth).toFixed(2) : '0.00');
+            setDepthVal(readingOrBlank(currentDepth));
+            setBitPosVal(readingOrBlank(currentBitDepth));
             setSuccessMsg('');
             setErrorMsg('');
         }
@@ -114,12 +119,11 @@ export default function SetDepthModal({ isOpen, onClose, currentDepth, currentBi
                 return;
             }
 
-            const pin = ''; // No PIN required anymore
             if (isBulk) {
                 // Handle On-Bottom Sync (writing to both), convert to feet for PLC
                 const valueInFeet = numericValue / 0.3048;
-                const res1 = await writeModbusFloat(depthConfig.deviceId, depthConfig.holeDepthAddress, valueInFeet, pin);
-                const res2 = await writeModbusFloat(depthConfig.deviceId, depthConfig.bitDepthAddress, valueInFeet, pin);
+                const res1 = await writePlcFloat(depthConfig.deviceId, depthConfig.holeDepthAddress, valueInFeet);
+                const res2 = await writePlcFloat(depthConfig.deviceId, depthConfig.bitDepthAddress, valueInFeet);
                 
                 if (res1.success && res2.success) {
                     setSuccessMsg(`Successfully synchronized both channels to ${value}m`);
@@ -129,7 +133,7 @@ export default function SetDepthModal({ isOpen, onClose, currentDepth, currentBi
             } else {
                 // Single register write, convert to feet for PLC
                 const valueInFeet = numericValue / 0.3048;
-                const result = await writeModbusFloat(depthConfig.deviceId, address, valueInFeet, pin);
+                const result = await writePlcFloat(depthConfig.deviceId, address, valueInFeet);
                 if (result.success) {
                     setSuccessMsg(`Successfully set ${label} to ${value}m`);
                 } else {
@@ -139,8 +143,7 @@ export default function SetDepthModal({ isOpen, onClose, currentDepth, currentBi
             
             setTimeout(() => setSuccessMsg(''), 3000);
         } catch (err) {
-            const detail = err?.response?.data?.detail || err?.response?.data?.error || err?.message;
-            setErrorMsg(detail || 'Network error setting values');
+            setErrorMsg(plcErrorText(err));
         } finally {
             setIsSaving(false);
         }
@@ -168,6 +171,7 @@ export default function SetDepthModal({ isOpen, onClose, currentDepth, currentBi
 
                 {/* Body */}
                 <div className="p-6 space-y-6">
+                    <PlcWriteNotice status={plc} />
                     
                     {/* Hole Depth Field */}
                     <div className="space-y-2">
@@ -187,7 +191,7 @@ export default function SetDepthModal({ isOpen, onClose, currentDepth, currentBi
                             <div className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-600 font-bold pointer-events-none uppercase text-xs">METERS</div>
                         </div>
                         <button 
-                            disabled={isSaving || !depthVal || !depthConfig.deviceId}
+                            disabled={!plc.enabled || isSaving || !depthVal || !depthConfig.deviceId}
                             onClick={() => triggerAction(depthConfig.holeDepthAddress, depthVal, 'Hole Depth')}
                             className="w-full bg-blue-600 hover:bg-blue-500 text-white font-black py-3 rounded-xl transition-all shadow-lg shadow-blue-900/20 active:scale-[0.98] flex items-center justify-center gap-2 uppercase tracking-tighter text-sm mt-3 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
@@ -215,7 +219,7 @@ export default function SetDepthModal({ isOpen, onClose, currentDepth, currentBi
                             <div className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-600 font-bold pointer-events-none uppercase text-xs">METERS</div>
                         </div>
                         <button 
-                            disabled={isSaving || !bitPosVal || !depthConfig.deviceId}
+                            disabled={!plc.enabled || isSaving || !bitPosVal || !depthConfig.deviceId}
                             onClick={() => triggerAction(depthConfig.bitDepthAddress, bitPosVal, 'Bit Position')}
                             className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-black py-3 rounded-xl transition-all shadow-lg shadow-emerald-900/20 active:scale-[0.98] flex items-center justify-center gap-2 uppercase tracking-tighter text-sm mt-3 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
@@ -228,7 +232,7 @@ export default function SetDepthModal({ isOpen, onClose, currentDepth, currentBi
                     {/* Sync / On Bottom Action */}
                     <div className="pt-2">
                         <button 
-                            disabled={isSaving || !depthVal || !depthConfig.deviceId}
+                            disabled={!plc.enabled || isSaving || !depthVal || !depthConfig.deviceId}
                             onClick={() => triggerAction(null, depthVal, 'On Bottom', true)}
                             className="w-full bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-black py-4 rounded-xl transition-all shadow-lg shadow-orange-900/20 active:scale-[0.98] flex flex-col items-center justify-center gap-0 uppercase tracking-tighter text-sm disabled:opacity-50 disabled:cursor-not-allowed"
                         >
@@ -262,7 +266,6 @@ export default function SetDepthModal({ isOpen, onClose, currentDepth, currentBi
                 </div>
             </div>
 
-            {/* Safety Gate Logic Removed */}
             <NumericKeypad
                 isOpen={keypadOpen}
                 title="SET DEPTH CONFIGURATION"

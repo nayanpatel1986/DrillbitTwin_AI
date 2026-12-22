@@ -26,6 +26,11 @@ if not SQLALCHEMY_DATABASE_URL:
 # If running locally (not in docker) efficiently, we might need localhost
 # SQLALCHEMY_DATABASE_URL = "postgresql://admin:password123@localhost:5432/rig_manager"
 
+# Name the driver this application ships. SQLAlchemy 2.1 changed what a plain postgresql:// address means (psycopg 3,
+# which is not installed), so without this a newer SQLAlchemy cannot connect at all.
+if SQLALCHEMY_DATABASE_URL.startswith("postgresql://"):
+    SQLALCHEMY_DATABASE_URL = "postgresql+psycopg2://" + SQLALCHEMY_DATABASE_URL[len("postgresql://"):]
+
 engine = create_engine(SQLALCHEMY_DATABASE_URL)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

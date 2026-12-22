@@ -65,10 +65,13 @@ const RadialGauge = ({
         if (majors.length + minors.length > 200) break;
     }
 
-    const tip = toXY(needleAngle, r - 35); 
-    const baseWidth = 4;
-    const b1 = toXY(needleAngle + 90, baseWidth);
-    const b2 = toXY(needleAngle - 90, baseWidth);
+    // The value is an arc on the rim with a pointer at its end. A needle from the centre crossed the number it points at.
+    const rim = r + 6;
+    const arcFrom = toXY(startAngle, rim), arcTo = toXY(needleAngle, rim), arcEnd = toXY(startAngle - totalSweep, rim);
+    const arcPath = (to, sweep) => `M ${arcFrom.x} ${arcFrom.y} A ${rim} ${rim} 0 ${sweep > 180 ? 1 : 0} 1 ${to.x} ${to.y}`;
+    const tip = toXY(needleAngle, r - 14);
+    const b1 = toXY(needleAngle + 3.2, r + 10);
+    const b2 = toXY(needleAngle - 3.2, r + 10);
 
     const hasSubValue = subValue !== undefined && subLabel;
     const hasSubValues = subValues && subValues.length > 0;
@@ -85,7 +88,7 @@ const RadialGauge = ({
 
     return (
         <div className="flex flex-col items-center justify-center w-full h-full min-h-0">
-            <svg viewBox={isHookloadGauge ? `10 -5 ${viewW - 10} ${viewH + 10}` : `10 10 ${viewW} ${viewH}`} width="100%" height="100%" className={sizeClass} preserveAspectRatio="xMidYMid meet" style={{ maxHeight: '100%' }}>
+            <svg viewBox={isHookloadGauge ? `0 -14 ${viewW} ${viewH + 18}` : `0 0 ${viewW + 20} ${viewH + 10}`} width="100%" height="100%" className={sizeClass} preserveAspectRatio="xMidYMid meet" style={{ maxHeight: '100%' }}>
                 
                 {/* Background dark circle to frame the gauge slightly */}
                 <circle cx={cx} cy={cy} r={r + 5} fill="#0B131E" stroke="#1E293B" strokeWidth="2" opacity="0.6" />
@@ -137,7 +140,7 @@ const RadialGauge = ({
                 {/* Sub Value Bottom Center */}
                 {hasSubValue && (
                     <g>
-                    <text x={cx} y={cy + 82} textAnchor="middle" fill="#bef264" fontSize="42" fontWeight="bold" fontFamily="sans-serif">
+                    <text x={cx} y={cy + 82} textAnchor="middle" fill="#FFFFFF" fontSize="42" fontWeight="bold" fontFamily="sans-serif">
                         {typeof subValue === 'number' && Number.isFinite(subValue) ? subValue.toFixed(1) : '--'}
                     </text>
                         <text x={cx} y={cy + 105} textAnchor="middle" fill="#9CA3AF" fontSize="18" fontWeight="500" 
@@ -170,11 +173,10 @@ const RadialGauge = ({
                     </g>
                 )}
 
-                {/* Needle Polygon (drawn last so it overlays text if needed) */}
-                {hasValue && <polygon points={`${tip.x},${tip.y} ${b1.x},${b1.y} ${b2.x},${b2.y}`} fill={needleColor} />}
-
-                {/* Hollow Needle Base */}
-                <circle cx={cx} cy={cy} r="6" fill="#111319" stroke={needleColor} strokeWidth="2.5" />
+                {/* Value arc and pointer */}
+                <path d={arcPath(arcEnd, totalSweep)} fill="none" stroke="#24344a" strokeWidth="6" strokeLinecap="round" />
+                {hasValue && startAngle - needleAngle > 0.5 && <path d={arcPath(arcTo, startAngle - needleAngle)} fill="none" stroke={needleColor} strokeWidth="6" strokeLinecap="round" />}
+                {hasValue && <polygon points={`${tip.x},${tip.y} ${b1.x},${b1.y} ${b2.x},${b2.y}`} fill="#FFFFFF" stroke="#0B131E" strokeWidth="2" />}
 
             </svg>
         </div>

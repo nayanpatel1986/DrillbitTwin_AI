@@ -6,3 +6,8 @@
 .home-module-tab { display:flex; flex:0 0 auto; align-items:center; padding:0 17px; color:#b8cce0; text-decoration:none; border-bottom:3px solid transparent; font-size:14px; font-weight:700; }
 .home-module-tab:hover,.home-module-tab:focus-visible { color:#fff; background:#ffffff10; outline:none; }
 .home-module-tab.is-active { color:#fff; border-bottom-color:#30a5f5; background:#1e4a70; }
+.home-module-actions { display:flex; flex:0 0 auto; gap:8px; margin-left:auto; }
+.home-module-actions button { display:inline-flex; align-items:center; gap:7px; padding:7px 12px; border:1px solid #2f5f8f; border-radius:6px; background:#0f3558; color:#e2ecf7; font-size:13px; font-weight:700; cursor:pointer; }
+.home-module-actions button:hover,.home-module-actions button:focus-visible { background:#1a5588; outline:none; }
+@media (max-width:1100px) { .home-module-actions span { display:none; } }
+@media print { .home-module-nav { display:none; } }

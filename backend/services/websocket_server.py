@@ -11,6 +11,7 @@ from datetime import datetime
 import logging
 
 logger = logging.getLogger(__name__)
+SEND_TIMEOUT_S = 3
 
 class WebSocketManager:
     """
@@ -18,6 +19,9 @@ class WebSocketManager:
     """
     
     def __init__(self):
+        # The server's event loop, set when the application starts
+        self.loop = None
+
         # Active WebSocket connections
         self.active_connections: Set[WebSocket] = set()
         
@@ -82,26 +86,27 @@ class WebSocketManager:
         message['_broadcast_time'] = datetime.now().isoformat()
         message['_type'] = 'realtime_data'
         
-        # Track dead connections
-        dead_connections = set()
-        
-        # Send to all active connections
-        for connection in self.active_connections:
+        await self._send_to_all(message)
+
+    async def _send_to_all(self, message: dict):
+        """Send to every screen at the same time; one that does not take the message within SEND_TIMEOUT_S is dropped
+        (it reconnects by itself), so a stalled screen can never hold up the others."""
+        async def send(connection):
             try:
-                await connection.send_json(message)
+                await asyncio.wait_for(connection.send_json(message), SEND_TIMEOUT_S)
                 self.total_messages_sent += 1
-            except WebSocketDisconnect:
-                dead_connections.add(connection)
             except Exception as e:
-                logger.error(f"Error broadcasting to client: {e}")
-                dead_connections.add(connection)
-        
-        # Clean up dead connections
-        for dead_conn in dead_connections:
-            self.disconnect(dead_conn)
-        
-        # Update statistics
+                if not isinstance(e, WebSocketDisconnect):
+                    logger.warning(f"Live data client dropped: {type(e).__name__}")
+                self.disconnect(connection)
+
+        await asyncio.gather(*(send(connection) for connection in list(self.active_connections)))
         self.last_broadcast_time = datetime.now()
+
+    def broadcast_from_thread(self, message: dict):
+        """For background threads: the sockets belong to the server's event loop, so the sending is done there."""
+        if self.loop and self.loop.is_running() and self.active_connections:
+            asyncio.run_coroutine_threadsafe(self.broadcast(message), self.loop).result(SEND_TIMEOUT_S * 2)
 
     async def broadcast_event(self, message: dict):
         """Broadcast a non-telemetry event without rewriting its type."""
@@ -111,22 +116,8 @@ class WebSocketManager:
         payload = dict(message or {})
         payload['_broadcast_time'] = datetime.now().isoformat()
 
-        dead_connections = set()
-        for connection in self.active_connections:
-            try:
-                await connection.send_json(payload)
-                self.total_messages_sent += 1
-            except WebSocketDisconnect:
-                dead_connections.add(connection)
-            except Exception as e:
-                logger.error(f"Error broadcasting event to client: {e}")
-                dead_connections.add(connection)
+        await self._send_to_all(payload)
 
-        for dead_conn in dead_connections:
-            self.disconnect(dead_conn)
-
-        self.last_broadcast_time = datetime.now()
-    
     async def send_to_client(self, websocket: WebSocket, message: dict):
         """Send a message to a specific client"""
         try:
@@ -239,4 +230,4 @@ async def broadcast_alarm(alarm_data: dict):
         'timestamp': datetime.now().isoformat()
     }
     
-    await ws_manager.broadcast(alarm_message)
+    await ws_manager.broadcast_event(alarm_message)

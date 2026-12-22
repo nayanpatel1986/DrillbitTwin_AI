@@ -2,11 +2,15 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { AreaChart, Area, LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, BarChart, Bar, Cell, PieChart, Pie, Legend, LabelList } from 'recharts';
 import { Flame, AlertTriangle, Zap, Target, X, RefreshCw, ChevronRight, Activity, Settings, ArrowDownCircle, MapPin } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { getRigData, peekRigData, getRigHistory, getRigHistoryOrNull, getRigHistoryRange, getModbusDevices, getPreference, setPreference, writeModbusCoil, writeModbusFloat } from '../api';
+import { getRigData, peekRigData, getRigHistory, getRigHistoryOrNull, getRigHistoryRange, getModbusDevices, getPreference, setPreference } from '../api';
 import RadialGauge from '../components/RadialGauge';
+import { BopTiles, PowerPackTiles, PumpTile } from '../components/rigTiles';
 import { availableTelemetry, formatReading, slipsState, withHistoryGaps } from '../telemetry';
 import { ResponsiveGridLayout } from 'react-grid-layout';
 import SinglePointModal from '../components/SinglePointModal';
+import TwinstopSettingsModal from '../components/TwinstopSettingsModal';
+import { useRigHooter } from '../plcWrite';
+import { playAlarmTone } from '../alarmTone';
 import ParameterSettingsModal, { getAlarmColorClass } from '../components/ParameterSettingsModal';
 import NumericKeypad from '../components/NumericKeypad';
 import { canAccessCalibration, getStoredRole, isViewer } from '../auth';
@@ -551,12 +555,12 @@ export default function ViewerTwin() {
         { id: 'keyParams', i: 'keyParams', type: 'StatusGrid', title: 'KEY PARAMETERS', x: 3, y: 4, w: 4, h: 3, minW: 2, minH: 2, 
           params: [
               { label: 'ROT.RPM', key: 'RPM', color: 'cyan', icon: 'Activity', unit: '' },
-              { label: 'ROT.TORQUE', key: 'Torque', color: 'amber', icon: 'Settings', unit: 'A' },
+              { label: 'ROT.TORQUE', key: 'Torque', color: 'amber', icon: 'Settings', unitKey: 'Torque_UNIT', unit: '' },
               { label: 'Air Pressure', key: 'rap', color: 'violet', icon: 'Zap', unit: 'psi' },
               { label: 'TLP TORQUE', key: 'Pipe Torque', color: 'rose', icon: 'Settings', unit: 'ft-lbf', defaultMax: 5000 },
               { label: 'TRIP TANK', key: 'TripTank1', color: 'rose', unit: 'm³', defaultMax: 20 },
               { label: 'TOTAL VOL.', key: 'TotalVolume', color: 'blue', unit: 'm³', defaultMax: 800 },
-              { label: 'GAIN/LOSS', key: 'GainLoss', color: 'amber', unit: 'bbl', defaultMax: 50 },
+              { label: 'GAIN/LOSS', key: 'GainLoss', color: 'amber', unitKey: 'GainLoss_UNIT', unit: '', defaultMax: 50 },
               { label: 'FLOW IN', key: 'FlowRate', color: 'sky', unit: 'gpm', defaultMax: 1200 },
               { label: 'FLOW OUT', key: 'FlowOutPercent', color: 'emerald', unit: '%', defaultMax: 100 }
           ]
@@ -573,7 +577,6 @@ export default function ViewerTwin() {
         }
     ];
 
-    console.log("= MISSION CONTROL UI v22 ACTIVE");
     
     const [widgets, setWidgets] = useState(() => viewerTwinCache.widgets || defaultWidgets);
     const isLayoutLoadedRef = useRef(false);
@@ -769,19 +772,6 @@ export default function ViewerTwin() {
     const pump1Status = spm1 > 0 ? "ON" : "OFF";
     const pump2Status = spm2 > 0 ? "ON" : "OFF";
 
-    // Power Pack Engines Status
-    const powerPacks = [1, 2, 3, 4].map(id => {
-        const rawRpm = data[`PP${id}_RPM`] ?? null;
-        const rpm = rawRpm == null ? null : Math.floor(rawRpm);
-        return {
-            id,
-            name: `Eng ${id}`,
-            rpm,
-            isOn: rpm > 500,
-        };
-    });
-
-    const activeEngines = powerPacks.filter(p => p.isOn).length;
 
     // GG Live Alarm Scanner GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG
     // Scans all stored alarm configs and checks current data values.
@@ -867,36 +857,6 @@ export default function ViewerTwin() {
     // GG Alarm Audio Engine (Web Audio API G no external files needed) GGGGGGGGGG
     const alarmAudioRef = useRef(null);   // holds the repeating interval ID
 
-    const playAlarmTone = (isCritical) => {
-        try {
-            const ctx = new (window.AudioContext || window.webkitAudioContext)();
-            const beep = (startTime, freq, duration) => {
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                osc.type = 'square';
-                osc.frequency.setValueAtTime(freq, startTime);
-                gain.gain.setValueAtTime(0.18, startTime);
-                gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
-                osc.start(startTime);
-                osc.stop(startTime + duration);
-            };
-
-            const now = ctx.currentTime;
-            if (isCritical) {
-                // Two short urgent beeps G HH / LL
-                beep(now,        1200, 0.12);
-                beep(now + 0.18, 1200, 0.12);
-            } else {
-                // Single soft beep G H / L
-                beep(now, 800, 0.18);
-            }
-        } catch (e) {
-            // AudioContext blocked or unavailable G silently skip
-        }
-    };
-
     useEffect(() => {
         // Clear any previous alarm interval
         if (alarmAudioRef.current) {
@@ -918,32 +878,7 @@ export default function ViewerTwin() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [activeAlarms.length, alarmsAck]);
 
-    // GG Physical Hardware Hooter Synchronization GGGGGGGGGGGGGGGGGGGGGGGGGG
-    const physicalHooterStateRef = useRef(false);
-
-    useEffect(() => {
-        const isAlarmActive = activeAlarms.length > 0 && !alarmsAck;
-        
-        // Only send update if the state has changed locally
-        if (isAlarmActive !== physicalHooterStateRef.current) {
-            const syncHooter = async () => {
-                try {
-                    const response = await fetch('/api/modbus/twinstop/hooter-sync', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ active: isAlarmActive })
-                    });
-                    const result = await response.json();
-                    if (result.status === 'ok') {
-                        physicalHooterStateRef.current = isAlarmActive;
-                    }
-                } catch (error) {
-                    console.error('Failed to sync physical hooter:', error);
-                }
-            };
-            syncHooter();
-        }
-    }, [activeAlarms.length, alarmsAck]);
+    const hooterProblem = useRigHooter(activeAlarms.length > 0 && !alarmsAck);
 
     // Helper to render widget content based on type
     const renderWidgetContent = (w) => {
@@ -975,11 +910,13 @@ export default function ViewerTwin() {
                             <button type="button" className="rounded bg-cyan-500 px-2 py-1 font-bold text-slate-950" onClick={() => { if (!customTrendStart || !customTrendEnd || Date.parse(customTrendStart) >= Date.parse(customTrendEnd)) { setCustomTrendError('Choose a valid start and end time.'); return; } setCustomTrendError(''); setCustomTrendRange({ start: customTrendStart, end: customTrendEnd }); }}>Apply</button>
                             {customTrendError && <span role="alert" className="text-rose-400">{customTrendError}</span>}
                         </div>}
-                        <div className="min-h-0 flex-1 overflow-y-auto px-1">
+                        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1">
                             {metrics.filter(metric => visibleDrillingTrends[metric.key]).map(metric => {
                                 const latest = [...drillingTrendData].reverse().find(point => point[metric.key] != null);
-                                return <div key={metric.key} className="relative flex h-14 min-h-14 items-center gap-1 border-b border-white/5">
-                                    <span className="w-20 shrink-0 truncate text-[10px] font-bold uppercase text-slate-300" title={metric.label}>{metric.label}</span>
+                                const seen = drillingTrendData.map(point => point[metric.key]).filter(v => typeof v === 'number' && Number.isFinite(v));
+                                return <div key={metric.key} className="relative flex min-h-[64px] flex-1 items-center gap-2 border-b border-white/5">
+                                    <span className="flex w-28 shrink-0 flex-col leading-tight" title={metric.label}><b className="truncate text-[11px] text-slate-200">{metric.label}</b>
+                                        <span className="text-[9px] tabular-nums text-slate-400">{seen.length ? `${formatReading(Math.min(...seen), 1)} to ${formatReading(Math.max(...seen), 1)}` : 'no data'}</span></span>
                                     <div className="h-full min-w-0 flex-1">
                                         <ResponsiveContainer width="100%" height="100%">
                                             <LineChart data={drillingTrendData} margin={{ top: 7, right: 0, bottom: 7, left: 0 }}>
@@ -991,7 +928,7 @@ export default function ViewerTwin() {
                                             </LineChart>
                                         </ResponsiveContainer>
                                     </div>
-                                    <span className="w-10 shrink-0 text-right text-[10px] font-bold tabular-nums" style={{ color: metric.color }} title="Latest recorded value in selected range">{latest ? formatReading(latest[metric.key], 1) : '--'}</span>
+                                    <span className="w-20 shrink-0 text-right text-[11px] font-bold tabular-nums text-white" title="Latest recorded value in selected range">{latest ? formatReading(latest[metric.key], 1) : '--'} <small className="font-semibold text-slate-400">{metric.unit}</small></span>
                                 </div>;
                             })}
                             {!metrics.some(metric => visibleDrillingTrends[metric.key]) && <div className="p-3 text-xs text-slate-400">Choose parameters using settings.</div>}
@@ -1131,13 +1068,13 @@ export default function ViewerTwin() {
                         )}
 
                         <div className={`grid ${gridClass} gap-1 h-full pb-0.5 px-0.5`}>
-                            {(w.params || []).map((p, idx) => {
+                            {(w.params || []).map((item, idx) => {
+                                const p = item.unitKey && data[item.unitKey] ? { ...item, unit: data[item.unitKey] } : item;
                                 let val = typeof data[p.key] === 'number' ? data[p.key] : null;
                                 if (val == null && p.fallbackKey && typeof data[p.fallbackKey] === 'number') {
                                     val = data[p.fallbackKey];
                                 }
-                                const colorMap = { cyan: 'text-cyan-400', amber: 'text-amber-500', emerald: 'text-emerald-400', violet: 'text-violet-400', rose: 'text-rose-400', sky: 'text-sky-400', blue: 'text-blue-400', pink: 'text-pink-400', teal: 'text-teal-400' };
-                                const colorClass = colorMap[p.color] || 'text-cyan-400';
+                                const colorClass = 'text-white';   // colour is reserved for configured alarms
                                 const alarmClass = getAlarmColorClass(val, p.key, colorClass);
                                 const paramLabel = p.label;
                                 const sourceUnit = p.unit;
@@ -1169,9 +1106,9 @@ export default function ViewerTwin() {
                                             {(!p.type && paramUnit) && <button type="button" title={getUnitFamily(sourceUnit).length > 1 ? 'Change display unit' : ''} onClick={event => { event.stopPropagation(); if (getUnitFamily(sourceUnit).length > 1) setActiveUnitMenu(p.key); }} className={`text-[10px] font-bold uppercase tracking-wide ${getUnitFamily(sourceUnit).length > 1 ? 'cursor-pointer text-cyan-300 hover:text-white' : 'cursor-default text-gray-500'}`}>{paramUnit}</button>}
                                         </div>
                                         {activeUnitMenu === p.key && <UnitMenu sourceUnit={sourceUnit} value={paramUnit} onChange={unit => updateDisplayUnit(p.key, unit)} onClose={() => setActiveUnitMenu(null)} />}
-                                        <div className="relative z-10 mt-1 w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-                                            <div className={`${colorClass.replace('text-', 'bg-')} h-full rounded-full transition-all duration-700`} style={{ width: `${Math.max(0, fillPercent)}%` }} />
-                                        </div>
+                                        {sourceUnit === '%' && <div className="relative z-10 mt-1 w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                                            <div className="bg-sky-400 h-full rounded-full transition-all duration-700" style={{ width: `${val == null ? 0 : fillPercent}%` }} />
+                                        </div>}
                                         {/* Hover hint */}
                                         <div className="absolute bottom-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity">
                                             <svg width="10" height="10" viewBox="0 0 24 24" fill="#6B7280"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" stroke="#6B7280" strokeWidth="2" fill="none"/></svg>
@@ -1186,6 +1123,7 @@ export default function ViewerTwin() {
                 if (w.id === 'twinstop') {
                     const rawHeight = data.BlockPosition || data.BLOCK_POS || data.BLOCK_HEIGHT || 0;
                     const bh = data.BlockPosition || data.BLOCK_HEIGHT || 0;
+                    const hasBlockHeight = [data.BlockPosition, data.BLOCK_POS, data.BLOCK_HEIGHT].some(v => typeof v === 'number' && Number.isFinite(v));
                     const hasValidBh = Number.isFinite(bh) && bh > 0;
                     const crownLimit = data.Crownomatic || 0;
                     const floorLimit = data.Flooromatic || 0;
@@ -1331,7 +1269,7 @@ export default function ViewerTwin() {
                                     })}
 
                                     {/* Traveling Block (Moving) */}
-                                    <g style={{ transform: `translateY(${travelY}px)`, transition: 'transform 0.5s ease-out' }}>
+                                    {hasBlockHeight && <g style={{ transform: `translateY(${travelY}px)`, transition: 'transform 0.5s ease-out' }}>
                                         <line x1="85" y1="-10" x2="85" y2="10" stroke="#94a3b8" strokeWidth="1.5" />
                                         <line x1="115" y1="-10" x2="115" y2="10" stroke="#94a3b8" strokeWidth="1.5" />
                                         <rect x="75" y="0" width="50" height="25" rx="6" fill="#f59e0b" stroke="#92400e" strokeWidth="1.5" className="shadow-lg" />
@@ -1347,7 +1285,8 @@ export default function ViewerTwin() {
                                                 {formatReading(data.BlockPosition ?? data.BLOCK_POS ?? data.BLOCK_HEIGHT ?? null, 2)}m
                                             </text>
                                         </g>
-                                    </g>
+                                    </g>}
+                                    {!hasBlockHeight && <text x="100" y="165" textAnchor="middle" fill="#cbd5e1" fontSize="12" fontWeight="700">No block height</text>}
 
                                     {/* Drill Floor / Base Line */}
                                     <line x1="25" y1="280" x2="175" y2="280" stroke="#1e293b" strokeWidth="6" strokeLinecap="round" />
@@ -1433,41 +1372,9 @@ export default function ViewerTwin() {
                 return (
                     <div className="flex flex-col h-full min-h-0 px-1 gap-1.5 overflow-y-auto">
                         <div className="flex gap-2 shrink-0">
-                            {[
-                                { id: 1, spm: spm1Val, spmKey: 'MP1_SPM' },
-                                { id: 2, spm: spm2Val, spmKey: 'MP2_SPM' },
-                            ].map(({ id, spm, spmKey }) => {
-                                const isOn = spm > 0;
-                                const cardBgBorder = isOn
-                                    ? 'bg-emerald-500/10 border-emerald-500/30 shadow-[inset_0_0_12px_rgba(16,185,129,0.05)] shadow-emerald-500/5'
-                                    : 'bg-red-500/10 border-red-500/30 shadow-[inset_0_0_12px_rgba(239,68,68,0.03)] shadow-red-500/5';
-                                const dotStyle = isOn
-                                    ? 'bg-emerald-500 shadow-[0_0_10px_#10b981]'
-                                    : 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]';
-                                const statusStyle = isOn ? 'text-emerald-400 font-bold' : 'text-red-400 font-bold';
-                                const spmAlarm = getAlarmColorClass(spm, spmKey, isOn ? 'text-emerald-400' : 'text-gray-400/80');
-
-                                return (
-                                    <div
-                                        key={id}
-                                        className={`flex-1 p-2.5 rounded-xl border flex items-center gap-3 transition-all duration-500 shadow-inner ${canConfigure ? 'cursor-pointer hover:brightness-110' : 'cursor-default'} ${cardBgBorder}`}
-                                        onClick={canConfigure ? () => setActiveConfigParam({ paramKey: spmKey, label: `PUMP ${id} SPM`, unit: 'spm', defaultMax: 120 }) : undefined}
-                                    >
-                                        <div className="relative">
-                                            <div className={`w-2.5 h-2.5 rounded-full ${dotStyle}`}></div>
-                                            {isOn && <div className="absolute inset-0 w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping opacity-40" />}
-                                        </div>
-                                        <div className="flex flex-col">
-                                            <span className="text-xs font-black uppercase tracking-widest text-white/60">PUMP {id}</span>
-                                            <span className={`text-sm font-black uppercase ${statusStyle}`}>{spm == null ? 'UNKNOWN' : isOn ? 'Active' : 'OFF'}</span>
-                                        </div>
-                                        <div className="ml-auto flex items-baseline gap-1">
-                                            <span className={`text-4xl font-sans tabular-nums font-black transition-all ${spmAlarm}`}>{formatReading(spm, 0)}</span>
-                                            <span className="text-[10px] font-black uppercase text-gray-400">spm</span>
-                                        </div>
-                                    </div>
-                                );
-                            })}
+                            {[[1, spm1Val, 'MP1_SPM'], [2, spm2Val, 'MP2_SPM']].map(([id, spm, spmKey]) => <PumpTile key={id} id={id} spm={spm}
+                                valueClass={getAlarmColorClass(spm, spmKey, '')}
+                                onClick={canConfigure ? () => setActiveConfigParam({ paramKey: spmKey, label: `PUMP ${id} SPM`, unit: 'spm', defaultMax: 120 }) : undefined} />)}
                         </div>
 
                         <div className="flex gap-2 shrink-0">
@@ -1489,11 +1396,11 @@ export default function ViewerTwin() {
                             onClick={canConfigure ? () => setActiveConfigParam({ paramKey: 'STP_PRS', label: 'STANDPIPE PRESSURE', unit: 'psi', defaultMax: 5000 }) : undefined}
                         >
                             {activeUnitMenu === 'STP_PRS' && <UnitMenu sourceUnit="psi" value={pressureUnit} onChange={unit => updateDisplayUnit('STP_PRS', unit)} onClose={() => setActiveUnitMenu(null)} />}
-                            {pressure > 3000 && <div className="absolute inset-x-0 bottom-0 h-1/2 bg-sky-500/5 animate-pulse" />}
+
                             <div className="flex justify-between items-center mb-1 relative z-10 min-w-0">
                                 <span className="text-[10px] sm:text-[11px] text-gray-400 font-black uppercase tracking-[0.18em] truncate">STANDPIPE PRESSURE</span>
                                 <div className="flex items-baseline gap-1.5 shrink-0">
-                                    <span className={`text-2xl sm:text-3xl font-sans tabular-nums font-black tracking-tighter ${pressure > 4000 ? 'text-rose-500' : 'text-sky-400'}`}>
+                                    <span className={`text-2xl sm:text-3xl font-sans tabular-nums font-black tracking-tighter ${getAlarmColorClass(pressure, 'STP_PRS', 'text-white')}`}>
                                         {formatReading(pressureDisplay, pressureUnit === 'psi' ? 0 : 1)}
                                     </span>
                                     <button type="button" onClick={event => { event.stopPropagation(); setActiveUnitMenu('STP_PRS'); }} className="cursor-pointer text-xs font-black text-cyan-300 uppercase tracking-widest hover:text-white">{pressureUnit}</button>
@@ -1517,79 +1424,12 @@ export default function ViewerTwin() {
                 );
 
             case 'PowerGrid':
-                return (
-                    <div className="grid grid-cols-2 grid-rows-2 gap-1.5 h-full p-1">
-                        {powerPacks.map((p, idx) => {
-                            const isRunning = p.rpm > 500;
-                            const statusOpacity = isRunning ? 'opacity-100' : 'opacity-90';
-                            const textColor = 'text-white';
-                            const labelColor = 'text-gray-400';
-                            const rpmValue = p.rpm == null ? null : Math.max(0, Number(p.rpm));
-                            const rpmFillPercent = 0; // No commissioned engine rating for a load percentage.
-                            const rpmColors = ['text-cyan-400', 'text-emerald-400', 'text-amber-400', 'text-violet-400'];
-                            const rpmBarColors = ['bg-cyan-400', 'bg-emerald-400', 'bg-amber-400', 'bg-violet-400'];
-                            const rpmColor = rpmColors[idx] || 'text-cyan-400';
-                            const rpmBarColor = rpmBarColors[idx] || 'bg-cyan-400';
-                            
-                            return (
-                                <div 
-                                    key={p.id} 
-                                    className={`bg-white/[0.03] ${statusOpacity} ${textColor} rounded-xl flex flex-col shadow-lg transition-all duration-1000 border border-white/5 cursor-pointer p-3 overflow-hidden`}
-                                    onClick={() => navigate(`/engine/${p.id}`)}
-                                >
-                                    <div className="flex items-start justify-between w-full">
-                                        <div className="flex flex-col items-start">
-                                            <span className={`${labelColor} text-[10px] font-black uppercase tracking-widest`}>{p.name.toUpperCase()}</span>
-                                        </div>
-                                        <span className={`text-lg leading-none font-black font-sans tabular-nums ${isRunning ? 'text-emerald-400' : 'text-red-400'}`}>
-                                            {isRunning ? 'ON' : 'OFF'}
-                                        </span>
-                                    </div>
-                                    <div className="flex-1" />
-                                    <div className="w-full flex items-baseline gap-1">
-                                        <span className={`text-2xl leading-none font-black font-sans tabular-nums ${rpmColor}`}>
-                                            {formatReading(rpmValue, 0)}
-                                        </span>
-                                        <span className="text-[10px] font-black uppercase tracking-wider text-gray-500">RPM</span>
-                                    </div>
-                                    <div className="relative mt-1 w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-                                        <div className={`h-full rounded-full ${rpmBarColor} transition-all duration-700`} style={{ width: `${rpmFillPercent}%` }} />
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </div>
-                );
+                return <PowerPackTiles data={data} onOpen={id => navigate(`/engine/${id}`)} />;
             case 'BOPStatus':
-                const rams = [
-                    { label: 'PIPE', status: '???', color: 'bg-slate-700' },
-                    { label: 'BLIND', status: '???', color: 'bg-slate-700' },
-                    { label: 'ANNLR', status: '???', color: 'bg-slate-700' },
-                    { label: 'ANNULAR', val: data.AnnularPressure ?? null, unit: 'PSI', color: 'text-cyan-400', defaultMax: 5000 },
-                    { label: 'ACCUM', val: data.AccumPressure ?? null, unit: 'PSI', color: 'text-amber-400', defaultMax: 5000 },
-                    { label: 'MANIFOLD', val: data.ManifoldPressure ?? null, unit: 'PSI', color: 'text-emerald-400', defaultMax: 5000 }
-                ];
-
                 return (
-                    <div className="grid grid-cols-3 grid-rows-2 gap-2 h-full pb-1 px-1">
-                        {rams.map((r, i) => (
-                            <div key={i} className="bg-white/[0.03] border border-white/5 rounded-xl p-2 flex flex-col items-start justify-between overflow-hidden">
-                                <span className="text-[9px] text-gray-500 font-black uppercase mb-0.5 w-full text-left">{r.label}</span>
-                                {r.status ? (
-                                    <span className="text-lg leading-none font-black text-white/90">{r.status}</span>
-                                ) : (
-                                    <>
-                                        <div className="flex items-baseline gap-1">
-                                            <span className={`text-xl leading-none font-black font-sans tabular-nums ${r.color}`}>{formatReading(r.val, 0)}</span>
-                                            <span className="text-[8px] text-gray-600 font-black uppercase">{r.unit}</span>
-                                        </div>
-                                        <div className="relative mt-1 w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-                                            <div className={`${r.color.replace('text-', 'bg-')} h-full rounded-full transition-all duration-700`} style={{ width: `${Math.max(6, Math.min(100, (r.val / r.defaultMax) * 100))}%` }} />
-                                        </div>
-                                    </>
-                                )}
-                            </div>
-                        ))}
+                    <div className="relative h-full">
+                        {String(activeUnitMenu).startsWith('BOP_') && <UnitMenu sourceUnit="psi" value={selectedUnit(activeUnitMenu, 'psi')} onChange={unit => updateDisplayUnit(activeUnitMenu, unit)} onClose={() => setActiveUnitMenu(null)} />}
+                        <BopTiles data={data} unitFor={selectedUnit} valueFor={valueInUnit} onUnit={setActiveUnitMenu} />
                     </div>
                 );
             default:
@@ -1602,6 +1442,7 @@ export default function ViewerTwin() {
 
 
                         {/* ── LIVE ALARM BAR ─────────────────────────────────────────────── */}
+            {hooterProblem && <div role="alert" className="fixed left-1/2 top-3 z-[90] -translate-x-1/2 rounded-lg border border-amber-500/50 bg-amber-950 px-4 py-2 text-sm font-semibold text-amber-100 shadow-xl">{hooterProblem}</div>}
             {activeAlarms.length > 0 && !alarmsAck && (
                 <div className="relative overflow-hidden border-b border-red-500/40 bg-black/80 backdrop-blur-sm"
                      style={{ animation: 'none' }}>
@@ -1731,148 +1572,3 @@ export default function ViewerTwin() {
             )}        </div>
     );
 }
-
-const TwinstopSettingsModal = ({ isOpen, onClose, data }) => {
-    const [values, setValues] = useState({
-        crown: '',
-        floor: '',
-        offset: '',
-        air: ''
-    });
-    const [isUpdating, setIsUpdating] = useState(false);
-
-    const [keypadOpen, setKeypadOpen] = useState(false);
-    const [keypadField, setKeypadField] = useState('');
-    const [keypadLabel, setKeypadLabel] = useState('');
-
-    const fieldAddrMap = {
-        crown: 2308,
-        floor: 2306,
-        offset: 2312,
-        air: 2318
-    };
-
-    // Pre-populate values when modal opens or telemetry data changes
-    useEffect(() => {
-        if (isOpen) {
-            setValues({
-                crown: data.Crownomatic !== undefined && data.Crownomatic !== null ? data.Crownomatic.toString() : '',
-                floor: data.Flooromatic !== undefined && data.Flooromatic !== null ? data.Flooromatic.toString() : '',
-                offset: data.AlarmOffset !== undefined && data.AlarmOffset !== null ? data.AlarmOffset.toString() : '',
-                air: data.AirPressureSetPoint !== undefined && data.AirPressureSetPoint !== null ? data.AirPressureSetPoint.toString() : ''
-            });
-        }
-    }, [isOpen, data]);
-
-    if (!isOpen) return null;
-
-    const openKeypad = (field, label) => {
-        setKeypadField(field);
-        setKeypadLabel(label);
-        setKeypadOpen(true);
-    };
-
-    const handleKeypadAccept = async (value) => {
-        const valStr = value.toString();
-        setValues(prev => ({ ...prev, [keypadField]: valStr }));
-        setKeypadOpen(false);
-
-        const val = parseFloat(valStr);
-        if (isNaN(val)) return alert("Please enter a valid number");
-
-        const address = fieldAddrMap[keypadField];
-        setIsUpdating(true);
-        try {
-            await writeModbusFloat(34, address, val, null);
-        } catch (err) {
-            console.error(err);
-            alert(`Failed to update ${keypadField}: ${err.response?.data?.detail || err.message}`);
-        } finally {
-            setIsUpdating(false);
-        }
-    };
-
-    const handleUpdate = async (type, address) => {
-        const val = parseFloat(values[type]);
-        if (isNaN(val)) return alert("Please enter a valid number");
-
-        setIsUpdating(true);
-        try {
-            // Using device_id 34 for DAQ-10 PLC
-            await writeModbusFloat(34, address, val, null);
-            alert(`${type.toUpperCase()} updated successfully!`);
-        } catch (err) {
-            console.error(err);
-            alert(`Failed to update ${type}: ${err.response?.data?.detail || err.message}`);
-        } finally {
-            setIsUpdating(false);
-        }
-    };
-
-    return (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-300">
-            <div className="bg-nov-card border border-nov-border rounded-2xl w-full max-w-md overflow-hidden shadow-2xl relative">
-                <div className="p-4 border-b border-nov-border flex items-center justify-between bg-white/5">
-                    <div className="flex items-center gap-2">
-                        <Settings className="w-5 h-5 text-cyan-400" />
-                        <span className="text-sm font-black text-white uppercase tracking-widest">Twinstop Setpoints</span>
-                    </div>
-                    <button onClick={onClose} className="p-1 hover:bg-white/10 rounded-lg transition-colors">
-                        <X className="w-5 h-5 text-gray-400" />
-                    </button>
-                </div>
-                
-                <div className="p-6 space-y-6">
-                    {/* Demo Mode Toggle Removed */}
-                    {[
-                        { id: 'crown', label: 'Crownomatic', addr: 2308, field: 'Crownomatic', unit: 'm' },
-                        { id: 'floor', label: 'Flooromatic', addr: 2306, field: 'Flooromatic', unit: 'm' },
-                        { id: 'offset', label: 'Alarm Offset', addr: 2312, field: 'AlarmOffset', unit: 'm' },
-                        { id: 'air', label: 'Air Pressure Set Point', addr: 2318, field: 'AirPressureSetPoint', unit: 'psi' }
-                    ].map((item) => (
-                        <div key={item.id} className="space-y-2">
-                            <div className="flex justify-between items-center px-1">
-                                <span className="text-[10px] text-gray-500 font-black uppercase tracking-widest">{item.label}</span>
-                                <span className="text-xs text-cyan-400 font-bold">CURRENT: {formatReading(data[item.field], 2)}{item.unit}</span>
-                            </div>
-                            <div className="flex gap-2">
-                                <input 
-                                    type="text"
-                                    value={values[item.id]}
-                                    placeholder="Enter value"
-                                    readOnly
-                                    onClick={() => openKeypad(item.id, item.label)}
-                                    onFocus={(e) => e.target.blur()}
-                                    className="flex-1 bg-[#0f172a] border border-white/5 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-500/50 transition-colors cursor-pointer select-none font-mono"
-                                />
-                                <button 
-                                    onClick={() => handleUpdate(item.id, item.addr)}
-                                    disabled={isUpdating}
-                                    className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-[10px] font-black text-white uppercase tracking-wider rounded-lg transition-colors active:scale-95"
-                                >
-                                    Update
-                                </button>
-                            </div>
-                        </div>
-                    ))}
-                </div>
-                
-                <div className="p-4 bg-white/5 border-t border-white/5 text-center">
-                    <p className="text-[10px] text-gray-600 font-bold uppercase tracking-tight">Warning: Setpoints affect rig safety shutdown logic.</p>
-                </div>
-            </div>
-
-            <NumericKeypad
-                isOpen={keypadOpen}
-                title="TWINSTOP SETPOINTS"
-                fieldLabel={keypadLabel}
-                initialValue={values[keypadField] || ''}
-                unit={keypadField === 'air' ? 'psi' : 'm'}
-                onAccept={handleKeypadAccept}
-                onCancel={() => setKeypadOpen(false)}
-            />
-        </div>
-    );
-};
-
-

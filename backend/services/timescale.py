@@ -7,6 +7,7 @@ import pandas as pd
 from sqlalchemy import text
 
 from database import engine, ensure_timescale_schema
+from services import native_history
 from services.telemetry_contract import DISCRETE_FIELDS, finite, record_quality
 
 
@@ -227,7 +228,7 @@ class TimescaleWrapper:
             allowed = set(fields or [])
             for record in records:
                 values = record["fields"] if isinstance(record["fields"], dict) else json.loads(record["fields"] or "{}")
-                row = {"time": self._utc(record["time"]).isoformat(), "_sample_interval_ms": 0}
+                row = {"time": self._utc(record["time"]).isoformat(), "_interval_ms": 0}
                 row.update({key: value for key, value in values.items() if not allowed or key in allowed})
                 rows.append(row)
             return rows
@@ -267,6 +268,10 @@ class TimescaleWrapper:
         """
         measurement = self._measurement(measurement)
         start, stop = self._utc(start), self._utc(stop)
+        native = native_history.run(engine, measurement, start, stop, bucket, fields, device_name, envelope=True)
+        if native is not None:
+            return {(epoch, name): {"vmin": vmin, "tmin": tmin, "vmax": vmax, "tmax": tmax, "vlast": vlast, "n": int(n)}
+                    for epoch, name, vmin, tmin, vmax, tmax, vlast, n in native}
         params = {"start": start, "stop": stop, "bucket": f"{int(bucket)} seconds"}
         device_clause = ""
         if device_name is not None:
@@ -304,6 +309,15 @@ class TimescaleWrapper:
 
     def _bucket_rows(self, start, stop, measurement, fields, device_name, bucket):
         """Bucketed AVG (last value for discrete fields) between start and stop: {bucket epoch seconds: row}."""
+        native = native_history.run(engine, measurement, start, stop, bucket, fields, device_name, discrete=DISCRETE_FIELDS)
+        if native is not None:
+            merged = {}
+            for epoch, name, value in native:
+                row = merged.get(epoch)
+                if row is None:
+                    row = merged[epoch] = {"time": datetime.fromtimestamp(epoch, timezone.utc).isoformat(), "_interval_ms": bucket * 1000}
+                row[name] = round(value, 2)
+            return merged
         params = {"start": start, "stop": stop, "bucket": f"{bucket} seconds", "last_fields": list(DISCRETE_FIELDS)}
         device_clause = ""
         if device_name is not None:
@@ -334,7 +348,7 @@ class TimescaleWrapper:
             epoch = int(stamp_dt.timestamp())
             row = merged.get(epoch)
             if row is None:
-                row = merged[epoch] = {"time": stamp_dt.isoformat(), "_sample_interval_ms": bucket * 1000}
+                row = merged[epoch] = {"time": stamp_dt.isoformat(), "_interval_ms": bucket * 1000}
             row[record["key"]] = round(float(record["value"]), 2)
         return merged
 
@@ -386,12 +400,15 @@ class TimescaleWrapper:
         stop = datetime.now(timezone.utc)
         return self._query_window(self._range_start(range_str), stop, measurement, fields, device_name)
 
+    def query_device_window(self, device_name, start, stop, measurement="modbus", fields=None):
+        return self._query_window(self._utc(start), self._utc(stop), measurement, fields, device_name)
+
     def query_data_frame(self, start, stop, measurement, fields=None):
         rows = self.query_custom_range(start, stop, measurement, fields)
         frame = pd.DataFrame(rows)
         if not frame.empty:
             frame.rename(columns={"time": "_time"}, inplace=True)
-            frame.drop(columns=["_sample_interval_ms"], inplace=True, errors="ignore")
+            frame.drop(columns=["_interval_ms"], inplace=True, errors="ignore")
         return frame
 
     def delete_measurement_data(self, start_iso, stop_iso, measurement):

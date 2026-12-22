@@ -27,17 +27,21 @@ from auth.utils import get_password_hash
 # PERMANENT SEED USERS — Edit this list to add permanent accounts
 # These users will be created on any fresh deployment automatically.
 # ─────────────────────────────────────────────────────────────
+# No password is written here: this file is public. An account whose password is not supplied in config.env is not
+# created, and the seed says so.
 SEED_USERS = [
     {
         "username": os.getenv("ADMIN_USERNAME", "Drillbit_Twin"),
         "email":    os.getenv("ADMIN_EMAIL",    "admin@drillbit.local"),
-        "password": os.getenv("ADMIN_PASSWORD", "Ongc@123"),
+        "password": os.getenv("ADMIN_PASSWORD", ""),
+        "setting":  "ADMIN_PASSWORD",
         "role":     UserRole.ADMIN.value,
     },
     {
-        "username": "Driller",
+        "username": os.getenv("OPERATOR_USERNAME", "Driller"),
         "email":    "driller@drillbit.local",
-        "password": "operator123",
+        "password": os.getenv("OPERATOR_PASSWORD", ""),
+        "setting":  "OPERATOR_PASSWORD",
         "role":     UserRole.OPERATOR.value,
     },
 ]
@@ -60,6 +64,9 @@ def seed():
 
             if existing:
                 skipped.append(username)
+                continue
+            if not user_data["password"]:
+                print(f"[Seed] {username} NOT created: {user_data['setting']} is not set.", flush=True)
                 continue
 
             new_user = User(

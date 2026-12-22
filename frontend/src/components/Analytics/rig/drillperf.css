@@ -16,10 +16,12 @@
 .dp-road td { padding-top: calc(var(--u) * 1.6px); padding-bottom: calc(var(--u) * 1.6px); }
 .dp-road th, .dp-road td { font-size: max(10.5px, calc(var(--u) * 11.5px)); }
 .dp-road td svg { vertical-align: -3px; }
-.dp-map { width: 100%; flex: 1; min-height: 0; }
-.dp-mapleg { display: flex; gap: 12px; justify-content: center; font-size: max(10px, calc(var(--u) * 11px)); color: #dbe7f5; }
+.dp-map { width: 100%; flex: 1; min-height: 0; overflow: hidden; position: relative; }
+.dp-map-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.wb-heat { position: relative; overflow: hidden; }
+.dp-mapleg { display: flex; flex-wrap: wrap; gap: 2px 12px; justify-content: center; font-size: max(10px, calc(var(--u) * 11px)); color: #dbe7f5; }
 .dp-mapleg span { display: inline-flex; align-items: center; gap: 4px; }
-.dp-sw { width: 14px; height: 9px; background: linear-gradient(90deg, hsl(0, 75%, 45%), hsl(60, 75%, 45%), hsl(120, 75%, 45%)); display: inline-block; }
+.dp-sw { width: 14px; height: 9px; background: linear-gradient(90deg, hsl(203,88%,17%), hsl(203,88%,72%)); display: inline-block; }
 .dp-dot { width: 9px; height: 9px; border-radius: 50%; background: #fff; border: 2px solid #000; display: inline-block; }
 .dp-env { width: 14px; height: 9px; border: 1px dashed #fff; display: inline-block; }
 .dp-perf > div { grid-template-columns: 0 44% 1fr 3.4em; }

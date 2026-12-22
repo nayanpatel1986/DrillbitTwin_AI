@@ -195,6 +195,23 @@ class SystemPreference(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class PlcWriteAudit(Base):
+    """Every value DrillBit Twin was asked to send to a PLC: stored before the command goes out."""
+    __tablename__ = "plc_write_audit"
+
+    id = Column(Integer, primary_key=True, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    username = Column(String, index=True)
+    device_id = Column(Integer, nullable=True)
+    device_name = Column(String, nullable=True)
+    action = Column(String)
+    address = Column(Integer, nullable=True)
+    field_name = Column(String, nullable=True)
+    value = Column(String)
+    outcome = Column(String)                               # requested, sent, failed
+    detail = Column(String, nullable=True)
+
+
 class RigMessage(Base):
     __tablename__ = "rig_messages"
 

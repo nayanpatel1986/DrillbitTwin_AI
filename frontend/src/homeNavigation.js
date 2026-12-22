@@ -1,3 +1,5 @@
+import { normalizeRole } from './auth.js';
+
 const tabs = [
     { module: 'specialized', label: 'Cementing', path: '/specialized/cementing', roles: ['admin', 'viewer', 'operator'] },
     { module: 'specialized', label: 'Wireline Logging', path: '/specialized/wireline', roles: ['admin', 'viewer', 'operator'] },
@@ -25,12 +27,6 @@ export const homeModules = [
     { id: 'reports', title: 'Reports', subtitle: 'Well reports and data exports', image: 'reports', path: '/reports', roles: ['admin', 'viewer'] },
     { id: 'settings', title: 'Settings', subtitle: 'Application configuration', image: 'settings' },
 ];
-
-// Accepts 'viewer', 'Viewer', ' viewer ' or an enum-ish 'UserRole.VIEWER' alike,
-// matching the forgiving comparison auth.js already uses for isViewer/isOperator.
-export function normalizeRole(role) {
-    return String(role ?? '').trim().toLowerCase().replace(/^userrole\./, '');
-}
 
 export function tabsFor(module, role) {
     const name = normalizeRole(role);

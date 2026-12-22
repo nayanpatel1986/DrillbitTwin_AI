@@ -86,7 +86,7 @@ class APIParityTests(unittest.TestCase):
     def test_actual_websocket_loop_uses_same_boundary(self):
         frames = []
         class Manager:
-            async def broadcast(self, frame): frames.append(deepcopy(frame))
+            def broadcast_from_thread(self, frame): frames.append(deepcopy(frame))
         with patch.object(broadcast, 'TimescaleWrapper', FakeInflux):
             engine = broadcast.AnalyticsEngine()
         engine.running = True

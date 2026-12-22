@@ -337,3 +337,7 @@
 /* operational alert configuration */
 .ra-alerts-cfg td { vertical-align: top; font-size: 12px; } .ra-alerts-cfg input:not([type=checkbox]), .ra-alerts-cfg select { width: 100%; min-width: 90px; margin-bottom: 2px; }
 .ra-alerts-cfg td:last-child input { min-width: 180px; }
+
+.ra-navrow { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 6px 16px; border-bottom: 1px solid var(--ra-line); }
+.ra-navrow .ra-tabs { border-bottom: 0; }
+.ra-navrow .ra-subhead { padding-bottom: 5px; }

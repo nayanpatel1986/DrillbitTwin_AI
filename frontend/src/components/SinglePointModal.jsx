@@ -1,11 +1,15 @@
 import React, { useState } from 'react';
-import { X, Target, AlertCircle } from 'lucide-react';
-import { writeModbusFloat, writeModbusRegister } from '../api';
+import { X, Target } from 'lucide-react';
+import { PlcWriteNotice, plcErrorText, usePlcWriteStatus, writePlcFloat, writePlcRegister } from '../plcWrite';
+import { formatReading } from '../telemetry';
 import NumericKeypad from './NumericKeypad';
 
 const SinglePointModal = ({ isOpen, onClose, data }) => {
     const [knownHeight, setKnownHeight] = useState('');
     const [keypadOpen, setKeypadOpen] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const plc = usePlcWriteStatus(isOpen);
 
     if (!isOpen) return null;
 
@@ -17,17 +21,22 @@ const SinglePointModal = ({ isOpen, onClose, data }) => {
 
     const isTwinstop = targetDeviceId === 1;
 
-    const handleActionDirect = (value) => {
-        // Fire-and-forget write to PLC register
-        writeModbusFloat(targetDeviceId, targetAddress, parseFloat(value || 0), null)
-            .catch(err => console.error("Error writing block height:", err));
-
-        // Trigger calibration pulse only if it's Twinstop PLC
-        if (isTwinstop) {
-            writeModbusRegister(targetDeviceId, 36, 1, null)
-                .then(() => new Promise(resolve => setTimeout(resolve, 500)))
-                .then(() => writeModbusRegister(targetDeviceId, 36, 0, null))
-                .catch(err => console.error("Error writing twinstop trigger pulse:", err));
+    const sendHeight = async () => {
+        setBusy(true);
+        setError('');
+        try {
+            await writePlcFloat(targetDeviceId, targetAddress, knownHeight);
+            if (isTwinstop) {
+                // The Twinstop PLC takes the height on a 0.5 s calibration pulse. Always return it to 0.
+                await writePlcRegister(targetDeviceId, 36, 1);
+                try { await new Promise(resolve => setTimeout(resolve, 500)); }
+                finally { await writePlcRegister(targetDeviceId, 36, 0); }
+            }
+            onClose();
+        } catch (err) {
+            setError(plcErrorText(err));
+        } finally {
+            setBusy(false);
         }
     };
 
@@ -45,6 +54,7 @@ const SinglePointModal = ({ isOpen, onClose, data }) => {
                 </div>
 
                 <div className="p-6 space-y-6">
+                    <PlcWriteNotice status={plc} />
                     <div className="space-y-4">
                         <div className="bg-white/5 p-4 rounded-xl border border-white/5 space-y-3">
                             <span className="text-sm font-bold text-gray-400 uppercase">1. Block Height</span>
@@ -62,18 +72,24 @@ const SinglePointModal = ({ isOpen, onClose, data }) => {
                         </div>
                     </div>
 
+                    <button type="button" onClick={sendHeight} disabled={!plc.enabled || busy || knownHeight === ''}
+                        className="w-full rounded-xl bg-purple-600 py-3 text-sm font-bold text-white transition-colors hover:bg-purple-500 disabled:cursor-not-allowed disabled:opacity-50">
+                        {busy ? 'Sending…' : 'Set block height on PLC'}
+                    </button>
+                    {error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</p>}
+
                     {/* Live Data Monitoring */}
                     <div className="grid grid-cols-2 gap-3">
                         <div className="bg-cyan-500/5 rounded-xl p-3 border border-cyan-500/10 flex flex-col items-center justify-center">
                             <span className="text-[10px] font-black text-cyan-500/70 uppercase tracking-widest mb-1 leading-none">Live Encoder</span>
                             <span className="text-2xl font-sans tabular-nums font-bold text-cyan-400 tracking-tighter leading-none pt-1">
-                                {(data.EDMSCOUNT || 0).toFixed(0)}
+                                {formatReading(data.EDMSCOUNT, 0)}
                             </span>
                         </div>
                         <div className="bg-amber-500/5 rounded-xl p-3 border border-amber-500/10 flex flex-col items-center justify-center">
                             <span className="text-[10px] font-black text-amber-500/70 uppercase tracking-widest mb-1 leading-none">Live Block Height</span>
                             <span className="text-2xl font-sans tabular-nums font-bold text-amber-400 tracking-tighter leading-none pt-1">
-                                {(data[data.BlockPosition_LABEL] || data.BLOCK_HEIGHT || data.BlockPosition || 0).toFixed(2)}m
+                                {formatReading(data[data.BlockPosition_LABEL] ?? data.BLOCK_HEIGHT ?? data.BlockPosition, 2)} m
                             </span>
                         </div>
                     </div>
@@ -98,8 +114,6 @@ const SinglePointModal = ({ isOpen, onClose, data }) => {
                 onAccept={(value) => {
                     setKnownHeight(value.toString());
                     setKeypadOpen(false);
-                    handleActionDirect(value.toString());
-                    onClose(); // Automatically close the popup immediately on accept
                 }}
                 onCancel={() => setKeypadOpen(false)}
             />

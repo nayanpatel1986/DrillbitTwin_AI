@@ -255,7 +255,7 @@ function useHistory(prefs, custom, live, selectedHistoryOnly = false, plotPx = 6
                 : getRigHistoryOrNull(`-${prefs.win}m`, fields, points).then(r => { if (r == null) throw new Error('History not available'); return r; });
         req.then(raw => {
             if (gone) return;
-            const iv = (raw || []).map(r => r._sample_interval_ms).find(x => typeof x === 'number');
+            const iv = (raw || []).map(r => r._interval_ms).find(x => typeof x === 'number');
             setState({ rows: normRows(raw).slice(-6000), loading: false, err: '', res: iv || 0 });
         }).catch(e => {
             // a failed request keeps the trend already drawn (same window); the message shows only when nothing is drawn

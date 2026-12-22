@@ -22,7 +22,7 @@ DATA = ROOT / 'data'
 LOGS = ROOT / 'logs'
 STATE = DATA / 'launcher.json'
 STOP = threading.Event()
-PORTS = {'postgres': 15432, 'mqtt': 11883, 'backend': 18000, 'web': 8081, 'control': 18091}
+PORTS = {'postgres': 15432, 'mqtt': 11883, 'backend': 18000, 'web': 8081, 'control': 18091, 'live': 18005}
 URL = f"http://127.0.0.1:{PORTS['web']}"
 CHILDREN = {}
 FILES = []
@@ -156,6 +156,11 @@ def check_children():
                 # Optional: snapshot cameras and the rest of the application keep running.
                 CHILDREN.pop('cameras', None)
                 log('Camera converter stopped (see logs/cameras.log). Live RTSP video unavailable; snapshot cameras still work.')
+                continue
+            if name == 'live':
+                # Optional: nginx sends screens to the backend itself.
+                CHILDREN.pop('live', None)
+                log('Live-readings gateway stopped (see logs/live.log). The backend serves live readings itself.')
                 continue
             if name == 'ai':
                 # The local AI is optional: analytics keep running and the assistant falls back to limited mode.
@@ -297,13 +302,14 @@ def start_services():
     spawn('backend', [sys.executable, ROOT / 'backend_bootstrap.py'], backend)
     wait_http(f"http://127.0.0.1:{PORTS['backend']}/health")
     spawn('telegraf', collector_args())
+    start_live_gateway()
     nginx = ROOT / 'runtime/nginx'
     (nginx / 'logs').mkdir(parents=True, exist_ok=True)
     for temp_name in ('client_body_temp', 'proxy_temp', 'fastcgi_temp', 'uwsgi_temp', 'scgi_temp'):
         (nginx / 'temp' / temp_name).mkdir(parents=True, exist_ok=True)
     webroot = (ROOT / 'frontend/dist').as_posix()
     template = (ROOT / 'nginx.conf.template').read_text()
-    conf = template.replace('@WEBROOT@', webroot).replace('@WEBPORT@', str(PORTS['web'])).replace('@APIPORT@', str(PORTS['backend']))
+    conf = template.replace('@WEBROOT@', webroot).replace('@WEBPORT@', str(PORTS['web'])).replace('@APIPORT@', str(PORTS['backend'])).replace('@LIVEPORT@', str(PORTS['live']))
     (nginx / 'conf/nginx.conf').write_text(conf)
     command([nginx / 'nginx.exe', '-t'], cwd=nginx)
     spawn('web', [nginx / 'nginx.exe'], nginx)
@@ -311,6 +317,21 @@ def start_services():
     wait_http(URL + '/api/health')
     start_local_ai()
     start_cameras()
+
+
+def start_live_gateway():
+    """Optional live-readings gateway (runtime/native/drillbit_gateway.exe). Loopback only; never blocks startup: nginx
+    sends screens to the backend itself while it is not running."""
+    exe = ROOT / 'runtime/native/drillbit_gateway.exe'
+    if not exe.exists():
+        return
+    try:
+        os.environ['GATEWAY_LISTEN'] = f"127.0.0.1:{PORTS['live']}"
+        os.environ['GATEWAY_BACKEND'] = f"ws://127.0.0.1:{PORTS['backend']}/ws/realtime"
+        spawn('live', [exe], exe.parent)
+        log(f"Live-readings gateway starting on 127.0.0.1:{PORTS['live']}.")
+    except Exception as exc:
+        log(f'Live-readings gateway not started: {exc}. The backend serves live readings itself.')
 
 
 def start_cameras():
@@ -344,7 +365,7 @@ def start_local_ai():
 def shutdown_services():
     global READY
     READY = False
-    for name in ('cameras', 'ai', 'web', 'telegraf', 'backend', 'mqtt', 'legacy-influx', 'postgres'):
+    for name in ('cameras', 'ai', 'web', 'live', 'telegraf', 'backend', 'mqtt', 'legacy-influx', 'postgres'):
         try:
             if name == 'web' and name in CHILDREN and CHILDREN[name].poll() is None:
                 command([ROOT / 'runtime/nginx/nginx.exe', '-s', 'quit'], cwd=ROOT / 'runtime/nginx', timeout=10)

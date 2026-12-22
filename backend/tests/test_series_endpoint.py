@@ -83,7 +83,7 @@ def test_history_rows_carry_the_low_and_the_high_of_every_field():
     assert rows[0]["STP_PRS"] == 2000.0 and rows[0]["RPM"] == 110.0
     assert rows[1]["STP_PRS"] == 3400.0 and rows[1]["RPM"] == 125.0
     assert rows[0]["time"] == 100 and rows[1]["time"] == 105.0        # both inside their own bucket
-    assert rows[0]["_sample_interval_ms"] == 10000
+    assert rows[0]["_interval_ms"] == 10000
 
 
 def test_code_fields_keep_their_last_value_not_a_minimum():

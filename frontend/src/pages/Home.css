@@ -59,3 +59,9 @@
     .home-cards-seven .home-card { grid-column:span 2; }
     .home-cards-seven .home-card:nth-child(-n+4) { grid-column:span 3; }
 }
+/* Seen only while a card's picture is not installed: the picture covers it. */
+.home-art-fallback { position:absolute; right:6%; top:50%; width:30%; height:58%; transform:translateY(-55%); color:#4d86b8; opacity:.55; }
+.home-equipment-pictures > div.is-missing { background:none; border-color:transparent; }
+.home-equipment-pictures > div.is-missing span { color:#dbe8f4; align-self:start; }
+.home-equipment-pictures:has(.is-missing) { inset:10px 45% auto 10px; height:34px; }
+.home-card-art img { position:relative; }
