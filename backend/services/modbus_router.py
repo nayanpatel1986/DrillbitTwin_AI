@@ -1,246 +1,158 @@
-from fastapi import APIRouter, Depends, HTTPException, Header
-from services.telegraf_sync import is_generator_device, is_read_only_device
-from sqlalchemy.orm import Session
-from database import get_db
-from db_models import ModbusDevice, ModbusRegister, User
-from auth.router import get_current_user, require_operator_or_admin
-from pydantic import BaseModel
-from typing import List, Optional
+"""Commands to the PLC. Switched off by default; see services/plc_write_policy.py for the rules every write must pass."""
 import os
+import struct
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from auth.router import get_current_user, require_operator_or_admin
+from database import get_db
+from db_models import ModbusDevice, User
+from services import plc_write_policy as policy
 from services.modbus_control import modbus_writer
+from services.plc_write_policy import deny_write_to_read_only_device  # noqa: F401  (imported by check_cat_powerpacks.py)
 
 router = APIRouter(prefix="/modbus", tags=["Modbus Write Control"])
 
-# ── Pydantic Models ───────────────────────────────────────
 
 class WriteCoilRequest(BaseModel):
     device_id: int
-    address: int
+    address: int = Field(ge=0, le=65535)
     value: bool
+
 
 class WriteRegisterRequest(BaseModel):
     device_id: int
-    address: int
-    value: int
+    address: int = Field(ge=0, le=65535)
+    value: int = Field(ge=0, le=65535)
+
+
+class WriteBulkRegistersRequest(BaseModel):
+    device_id: int
+    address: int = Field(ge=0, le=65535)
+    values: List[int] = Field(min_length=1, max_length=123)      # Modbus function 16 carries at most 123 registers
+
+
+class WriteFloatRequest(BaseModel):
+    device_id: int
+    address: int = Field(ge=0, le=65535)
+    value: float
+
 
 class HooterStatusRequest(BaseModel):
     active: bool
 
-class WriteBulkRegistersRequest(BaseModel):
-    device_id: int
-    address: int
-    values: List[int]
 
-class WriteFloatRequest(BaseModel):
-    device_id: int
-    address: int
-    value: float
-
-# ── Safety Dependencies ───────────────────────────────────
-
-def deny_write_to_read_only_device(device):
-    """Monitored plant is read, never commanded.
-
-    Every write entry point passes through here, so neither a CAT EMCP 4.4 power pack nor the gas
-    blending skid can be written to, even by an administrator holding the safety PIN.
-    """
-    if is_read_only_device(device):
-        kind = ("a generator controller" if is_generator_device(device)
-                else "a gas blending skid controller")
-        raise HTTPException(
-            status_code=403,
-            detail=f"'{device.name}' is {kind} and is read-only. "
-                   "DrillBit Twin never writes to monitored plant.",
-        )
+def _authorised_device(db, user, device_id, pin):
+    policy.require_writes_enabled()
+    policy.check_pin(user.username, pin)
+    device = db.query(ModbusDevice).filter(ModbusDevice.id == device_id).first()
+    if not device:
+        raise HTTPException(status_code=404, detail="Modbus Device not found")
+    policy.deny_write_to_read_only_device(device)
+    if not device.ip_address:
+        raise HTTPException(status_code=400, detail="Device has no IP address configured")
+    return device
 
 
-async def require_safety_pin(x_safety_pin: Optional[str] = Header(None, alias="X-Safety-PIN")):
-    return
+def _finish(db, audit, result):
+    policy.close_audit(db, audit, result)
+    if not result["success"]:
+        raise HTTPException(status_code=502, detail=result["error"])
+    return result
 
-# ── API Endpoints ──────────────────────────────────────────
+
+@router.get("/write-status")
+def get_write_status(_: User = Depends(get_current_user)):
+    """Lets the screens say that sending values is switched off, instead of offering a button that fails."""
+    return {**policy.write_status(), "hooter": _hooter_target() is not None}
+
 
 @router.post("/write-coil")
-async def write_coil(
-    payload: WriteCoilRequest,
-    db: Session = Depends(get_db),
-    _: User = Depends(require_operator_or_admin),
-    __: None = Depends(require_safety_pin)
-):
+async def write_coil(payload: WriteCoilRequest, db: Session = Depends(get_db),
+                     user: User = Depends(require_operator_or_admin),
+                     x_safety_pin: Optional[str] = Header(None, alias="X-Safety-PIN")):
     """Write a boolean (On/Off) value to a Modbus Coil (0x)."""
-    device = db.query(ModbusDevice).filter(ModbusDevice.id == payload.device_id).first()
-    if not device:
-        raise HTTPException(status_code=404, detail="Modbus Device not found")
-    deny_write_to_read_only_device(device)
-    
-    if not device.ip_address:
-         raise HTTPException(status_code=400, detail="Device has no IP address configured")
+    device = _authorised_device(db, user, payload.device_id, x_safety_pin)
+    register = policy.check_register_value(db, device.id, payload.address, 0, coil=True)
+    audit = policy.open_audit(db, user, device, "write-coil", payload.address, payload.value, register.field_name)
+    return _finish(db, audit, await modbus_writer.write_coil(
+        device.ip_address, device.port, device.slave_id, payload.address, payload.value))
 
-    result = await modbus_writer.write_coil(
-        device.ip_address, 
-        device.port, 
-        device.slave_id, 
-        payload.address, 
-        payload.value
-    )
-    
-    if not result["success"]:
-        raise HTTPException(status_code=500, detail=result["error"])
-    
-    return result
 
 @router.post("/write-register")
-async def write_register(
-    payload: WriteRegisterRequest,
-    db: Session = Depends(get_db),
-    x_safety_pin: Optional[str] = Header(None, alias="X-Safety-PIN"),
-    _: User = Depends(require_operator_or_admin)
-):
+async def write_register(payload: WriteRegisterRequest, db: Session = Depends(get_db),
+                         user: User = Depends(require_operator_or_admin),
+                         x_safety_pin: Optional[str] = Header(None, alias="X-Safety-PIN")):
     """Write a single 16-bit integer to a Modbus Register (4x)."""
-    # Exempt Calibration Triggers from PIN requirement
-    CALIBRATION_TRIGGERS = [30, 31, 32, 33, 34, 37, 38]
-    
-    if payload.address not in CALIBRATION_TRIGGERS:
-        await require_safety_pin(x_safety_pin)
+    device = _authorised_device(db, user, payload.device_id, x_safety_pin)
+    register = policy.check_register_value(db, device.id, payload.address, payload.value)
+    audit = policy.open_audit(db, user, device, "write-register", payload.address, payload.value, register.field_name)
+    return _finish(db, audit, await modbus_writer.write_register(
+        device.ip_address, device.port, device.slave_id, payload.address, payload.value))
 
-    device = db.query(ModbusDevice).filter(ModbusDevice.id == payload.device_id).first()
-    if not device:
-        raise HTTPException(status_code=404, detail="Modbus Device not found")
-    deny_write_to_read_only_device(device)
-    
-    if not device.ip_address:
-         raise HTTPException(status_code=400, detail="Device has no IP address configured")
-
-    # Safety Limit Validation
-    register_config = db.query(ModbusRegister).filter(
-        ModbusRegister.device_id == payload.device_id,
-        ModbusRegister.address == payload.address
-    ).first()
-
-    if register_config:
-        if register_config.min_value is not None and payload.value < (register_config.min_value / register_config.scale):
-             raise HTTPException(status_code=400, detail=f"Safety Violation: Value {payload.value} is below minimum allowed ({register_config.min_value} {register_config.unit})")
-        if register_config.max_value is not None and payload.value > (register_config.max_value / register_config.scale):
-             raise HTTPException(status_code=400, detail=f"Safety Violation: Value {payload.value} is above maximum allowed ({register_config.max_value} {register_config.unit})")
-
-    result = await modbus_writer.write_register(
-        device.ip_address, 
-        device.port, 
-        device.slave_id, 
-        payload.address, 
-        payload.value
-    )
-    
-    if not result["success"]:
-        raise HTTPException(status_code=500, detail=result["error"])
-    
-    return result
 
 @router.post("/write-registers-bulk")
-async def write_registers_bulk(
-    payload: WriteBulkRegistersRequest,
-    db: Session = Depends(get_db),
-    x_safety_pin: Optional[str] = Header(None, alias="X-Safety-PIN"),
-    _: User = Depends(require_operator_or_admin)
-):
-    """Write multiple 16-bit integers to Modbus Holding Registers (4x)."""
-    await require_safety_pin(x_safety_pin)
+async def write_registers_bulk(payload: WriteBulkRegistersRequest, db: Session = Depends(get_db),
+                               user: User = Depends(require_operator_or_admin),
+                               x_safety_pin: Optional[str] = Header(None, alias="X-Safety-PIN")):
+    """Write multiple 16-bit integers to Modbus Holding Registers (4x). Every register is checked on its own."""
+    device = _authorised_device(db, user, payload.device_id, x_safety_pin)
+    for index, value in enumerate(payload.values):
+        policy.check_register_value(db, device.id, payload.address + index, value)
+    audit = policy.open_audit(db, user, device, "write-registers-bulk", payload.address, payload.values)
+    return _finish(db, audit, await modbus_writer.write_registers(
+        device.ip_address, device.port, device.slave_id, payload.address, payload.values))
 
-    device = db.query(ModbusDevice).filter(ModbusDevice.id == payload.device_id).first()
-    if not device:
-        raise HTTPException(status_code=404, detail="Modbus Device not found")
-    deny_write_to_read_only_device(device)
-    
-    if not device.ip_address:
-         raise HTTPException(status_code=400, detail="Device has no IP address configured")
-
-    result = await modbus_writer.write_registers(
-        device.ip_address, 
-        device.port, 
-        device.slave_id, 
-        payload.address, 
-        payload.values
-    )
-    
-    if not result["success"]:
-        raise HTTPException(status_code=500, detail=result["error"])
-    
-    return result
 
 @router.post("/write-float")
-async def write_float(
-    payload: WriteFloatRequest,
-    db: Session = Depends(get_db),
-    x_safety_pin: Optional[str] = Header(None, alias="X-Safety-PIN"),
-    _: User = Depends(require_operator_or_admin)
-):
+async def write_float(payload: WriteFloatRequest, db: Session = Depends(get_db),
+                      user: User = Depends(require_operator_or_admin),
+                      x_safety_pin: Optional[str] = Header(None, alias="X-Safety-PIN")):
     """Write a 32-bit floating point value (REAL) to Modbus Holding Registers (4x)."""
-    # Exempt Calibration Heights, Safety Setpoints, Stroke Counters, and Depth from PIN requirement
-    EXEMPT_FLOAT_ADDRESSES = [448, 464, 480, 620, 640, 656, 2306, 2308, 2310, 24, 26, 30, 1110, 1114, 1156, 1196, 1232, 1234, 1242, 416, 1100, 2318]
+    device = _authorised_device(db, user, payload.device_id, x_safety_pin)
+    register = policy.check_register_value(db, device.id, payload.address, payload.value)
+    try:
+        struct.pack(">f", payload.value)
+    except OverflowError:
+        raise HTTPException(status_code=400, detail="The value does not fit a 32-bit register. Nothing was sent.")
+    audit = policy.open_audit(db, user, device, "write-float", payload.address, payload.value, register.field_name)
+    return _finish(db, audit, await modbus_writer.write_float(
+        device.ip_address, device.port, device.slave_id, payload.address, payload.value))
 
-    print(f"[DEBUG] write_float: addr={payload.address}, dev={payload.device_id}, val={payload.value}")
-    if payload.address not in EXEMPT_FLOAT_ADDRESSES:
-        await require_safety_pin(x_safety_pin)
 
-    device = db.query(ModbusDevice).filter(ModbusDevice.id == payload.device_id).first()
-    if not device:
-        raise HTTPException(status_code=404, detail="Modbus Device not found")
-    deny_write_to_read_only_device(device)
-    
-    if not device.ip_address:
-         raise HTTPException(status_code=400, detail="Device has no IP address configured")
+def _hooter_target():
+    """Where the rig hooter is. Nothing is assumed: without an address in config.env the hooter is not connected."""
+    host = os.getenv("TWINSTOP_HOOTER_HOST", "").strip()
+    if not host or not policy.write_status()["enabled"]:
+        return None
+    try:
+        return {"ip": host, "port": int(os.getenv("TWINSTOP_HOOTER_PORT", "502")),
+                "slave_id": int(os.getenv("TWINSTOP_HOOTER_SLAVE", "1")),
+                "address": int(os.getenv("TWINSTOP_HOOTER_REGISTER", "41")),
+                "bit_index": int(os.getenv("TWINSTOP_HOOTER_BIT", "0"))}
+    except ValueError:
+        return None
 
-    # Safety Limit Validation
-    register_config = db.query(ModbusRegister).filter(
-        ModbusRegister.device_id == payload.device_id,
-        ModbusRegister.address == payload.address
-    ).first()
-
-    if register_config:
-        if register_config.min_value is not None and payload.value < (register_config.min_value / register_config.scale):
-             raise HTTPException(status_code=400, detail=f"Safety Violation: Value {payload.value} is below minimum allowed ({register_config.min_value} {register_config.unit})")
-        if register_config.max_value is not None and payload.value > (register_config.max_value / register_config.scale):
-             raise HTTPException(status_code=400, detail=f"Safety Violation: Value {payload.value} is above maximum allowed ({register_config.max_value} {register_config.unit})")
-
-    result = await modbus_writer.write_float(
-        device.ip_address, 
-        device.port, 
-        device.slave_id, 
-        payload.address, 
-        payload.value
-    )
-    
-    if not result["success"]:
-        raise HTTPException(status_code=500, detail=result["error"])
-    
-    return result
 
 @router.post("/twinstop/hooter-sync")
-async def hooter_sync(
-    payload: HooterStatusRequest,
-    _: User = Depends(require_operator_or_admin)
-):
-    """
-    Synchronizes the software alarm state with the physical TWINSTOP hooter.
-    Configured for Holding Register 41, Bit 0 on 192.168.1.10.
-    """
-    # Hardcoded for Twinstop PLC as requested
-    TWINSTOP_IP = "192.168.1.10"
-    TWINSTOP_PORT = 502
-    TWINSTOP_SLAVE = 1
-    HOOTER_REG = 41
-    HOOTER_BIT = 0
+async def hooter_sync(payload: HooterStatusRequest, db: Session = Depends(get_db),
+                      user: User = Depends(require_operator_or_admin)):
+    """Follow the on-screen alarm with the rig hooter.
 
-    result = await modbus_writer.write_register_bit(
-        ip=TWINSTOP_IP,
-        port=TWINSTOP_PORT,
-        slave_id=TWINSTOP_SLAVE,
-        address=HOOTER_REG,
-        bit_index=HOOTER_BIT,
-        value=payload.active
-    )
-
+    An alarm cannot wait for someone to type a PIN, so this one command needs none. It can only change the single bit
+    named in config.env, and only when writes are switched on AND an address has been entered there.
+    """
+    policy.require_writes_enabled()
+    target = _hooter_target()
+    if target is None:
+        raise HTTPException(status_code=409, detail="The rig hooter is not configured on this computer.")
+    audit = policy.open_audit(db, user, None, "hooter", target["address"], payload.active, "TWINSTOP hooter")
+    result = await modbus_writer.write_register_bit(**target, value=payload.active)
+    policy.close_audit(db, audit, result)
     if not result["success"]:
-        # Don't throw 500 error for hooter sync to avoid UX disruption if PLC offline
+        # The alarm on screen still works when the PLC is offline, so this is reported, not raised.
         return {"status": "error", "message": result["error"]}
-    
     return {"status": "ok", "physical_state": payload.active}

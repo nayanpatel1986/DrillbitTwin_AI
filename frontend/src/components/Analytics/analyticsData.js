@@ -37,7 +37,7 @@ export function normalizeHistory(rows) {
     return (Array.isArray(rows) ? rows : []).map(row => {
         const normalized = {
         timestamp: row.timestamp == null ? Date.parse(row.time || '') : Number(row.timestamp),
-        _sample_interval_ms: row._sample_interval_ms,
+        _interval_ms: row._interval_ms,
         operationMode: numeric(row.drilling?.operation_mode ?? row['drilling.operation_mode']),
         ...Object.fromEntries(Object.entries(FIELDS).map(([key, [path, , , scale = 1]]) => {
             const value = row._unverified?.includes(key) ? null : numeric(row[path]);
@@ -51,7 +51,7 @@ export function normalizeHistory(rows) {
 export function sampleToTrend(sample) {
     const raw = sample?._meta?.ts ?? sample?.timestamp;
     const timestamp = typeof raw === 'number' ? raw : Date.parse(raw);
-    return { timestamp, _sample_interval_ms: sample?._sample_interval_ms, ...readAnalyticsValues(sample) };
+    return { timestamp, _interval_ms: sample?._interval_ms, ...readAnalyticsValues(sample) };
 }
 export function mergeTrend(previous, incoming, now = Date.now(), windowMs = 7200000, startMs = null) {
     const rows = new Map();
@@ -154,7 +154,7 @@ export function trendActivityEntries(rows = []) {
         const current = ordered[i];
         const seconds = Math.max(0, (current.timestamp - previous.timestamp) / 1000);
         if (!seconds) continue;
-        const state = previous._gap || seconds > Math.max(10, (current._sample_interval_ms || 0) / 1000 * 1.5)
+        const state = previous._gap || seconds > Math.max(10, (current._interval_ms || 0) / 1000 * 1.5)
             ? { code: 'UNKNOWN', label: 'Unknown / data gap', productive: null } : inferRigState(previous);
         const prior = entries[entries.length - 1];
         if (prior && prior.code === state.code && prior.rawCode === state.rawCode && prior.label === state.label) {

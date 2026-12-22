@@ -305,7 +305,7 @@ def build(rows: List[Dict[str, Any]], ops: List[str], records: List[Dict[str, An
     if mw is None:
         missing.append("mud weight (mud check)")
     if ffo is None:
-        missing.append("open-hole friction factor (Configure › Thresholds)")
+        missing.append("open-hole friction factor (Configure › Targets & limits)")
     if not any(c["kind"] == "dp" for c in comps):
         missing.append("drill pipe OD/ID")
     if not tq_f:

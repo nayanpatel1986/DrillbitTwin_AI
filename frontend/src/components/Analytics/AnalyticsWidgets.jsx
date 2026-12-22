@@ -40,15 +40,16 @@ export function Bars({ items }) {
 }
 export const Trend = memo(function Trend({ title, data = EMPTY_SERIES, series = EMPTY_SERIES, height = 205, message = 'HISTORICAL DATA REQUIRED', action, xKey = 'timestamp', reverse = false }) {
     const defs = series.map((s, i) => typeof s === 'string' ? { key: s, label: FIELDS[s]?.[1] || s, unit: FIELDS[s]?.[2], color: PALETTE[i % PALETTE.length] } : { color: PALETTE[i % PALETTE.length], ...s });
-    const units = [...new Set(defs.map(d => d.unit || ''))];
+    const syncId = useId();
+    const units = [...new Set(defs.map(d => d.unit || ''))];      // a panel per unit, one shared x axis
     const hasData = data.some(row => defs.some(def => row[def.key] != null && Number.isFinite(row[def.key])));
     return <Panel title={title} action={action} trendRange><div className="an-chart" style={{ height }}>
-        <ResponsiveContainer width="100%" height="100%"><LineChart data={data} margin={{ top: 12, right: 12, left: 0, bottom: 6 }}>
-            <CartesianGrid stroke={T.grid}/><XAxis dataKey={xKey} type={['timestamp','depth'].includes(xKey) ? 'number' : 'category'} domain={['timestamp','depth'].includes(xKey) ? ['dataMin', 'dataMax'] : undefined} tickFormatter={xKey === 'timestamp' ? value => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : value => typeof value === 'number' ? show(value,1) : value} minTickGap={32} tick={{ fill: T.axis, fontSize: 10 }} stroke={T.grid}/>
-            {units.map((unit, i) => <YAxis key={unit} yAxisId={unit} orientation={i % 2 ? 'right' : 'left'} hide={i > 1} width={48} reversed={reverse} tick={{ fill: T.axis, fontSize: 10 }} stroke={T.grid} domain={hasData ? ['auto', 'auto'] : [0, 100]}/>) }
+        <div className="ra-stack">{units.map((unit, i) => <div key={unit}><ResponsiveContainer width="100%" height="100%"><LineChart data={data} syncId={syncId} syncMethod="value" margin={{ top: 12, right: 12, left: 0, bottom: 6 }}>
+            <CartesianGrid stroke={T.grid}/><XAxis hide={i < units.length - 1} dataKey={xKey} type={['timestamp','depth'].includes(xKey) ? 'number' : 'category'} domain={['timestamp','depth'].includes(xKey) ? ['dataMin', 'dataMax'] : undefined} tickFormatter={xKey === 'timestamp' ? value => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : value => typeof value === 'number' ? show(value,1) : value} minTickGap={32} tick={{ fill: T.axis, fontSize: 10 }} stroke={T.grid}/>
+            <YAxis yAxisId={unit} width={48} reversed={reverse} tick={{ fill: T.axis, fontSize: 10 }} stroke={T.grid} domain={hasData ? ['auto', 'auto'] : [0, 100]}/>
             <Tooltip contentStyle={T.tooltip} labelFormatter={xKey === 'timestamp' ? value => new Date(value).toLocaleString() : undefined}/><Legend iconType="plainline" wrapperStyle={{ fontSize: 11 }}/>
-            {defs.map(def => <Line key={def.key} dataKey={def.key} name={`${def.label}${def.unit ? ` (${def.unit})` : ''}`} yAxisId={def.unit || ''} stroke={def.color} strokeWidth={2} dot={false} isAnimationActive={false} connectNulls={false}/>)}
-        </LineChart></ResponsiveContainer>{!hasData && <div className="an-chart-empty">{message}</div>}
+            {defs.filter(def => (def.unit || '') === unit).map(def => <Line key={def.key} dataKey={def.key} name={`${def.label}${def.unit ? ` (${def.unit})` : ''}`} yAxisId={def.unit || ''} stroke={def.color} strokeWidth={2} dot={false} isAnimationActive={false} connectNulls={false}/>)}
+        </LineChart></ResponsiveContainer></div>)}</div>{!hasData && <div className="an-chart-empty">{message}</div>}
     </div></Panel>;
 }, (previous, next) => previous.data === next.data && previous.title === next.title && previous.height === next.height && previous.message === next.message && previous.xKey === next.xKey && previous.reverse === next.reverse && JSON.stringify(previous.series) === JSON.stringify(next.series) && previous.action?.props?.value === next.action?.props?.value);
 export function ColumnChart({ title, data, unit = '' }) {

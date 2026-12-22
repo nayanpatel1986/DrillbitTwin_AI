@@ -256,7 +256,7 @@ def t_connections(ctx, args, q=""):
     if args.get("only_above_target"):
         if not tgt:
             return {"text": f"{len(items)} connection(s){_sim(ctx)} in the {wl}, but no approved connection target or benchmark is set, so 'above target' cannot be judged. "
-                    "Enter an approved benchmark in Configure › Well management › Benchmarks (metric connection_s) or a target in Configure › Thresholds.",
+                    "Enter an approved benchmark in Configure › Well management › Benchmarks (metric connection_s) or a target in Configure › Targets & limits.",
                     "facts": facts, "blocks": [], "evidence": ev, "unavailable": True}
         over = [x for x in items if x["duration_s"] > tgt * 60]
         facts["total_excess_min"] = r(sum(x["duration_s"] - tgt * 60 for x in over) / 60, 1)
@@ -321,7 +321,7 @@ def t_benchmarks(ctx, args, q=""):
     k = ctx["kpis"](a, b)
     c, tr, src = k["connections"], k["trips"], k.get("benchmark_sources") or {}
     rows = [["Connections", f"{c['target_min']} min" if c.get("target_min") else "none", c["count"], c.get("above_target"), r((c.get("excess_s") or 0) / 60, 1) if c.get("excess_s") is not None else None,
-             src.get("connection_target_min") or ("Thresholds" if c.get("target_min") else "-")]]
+             src.get("connection_target_min") or ("Targets & limits" if c.get("target_min") else "-")]]
     for d, lab in (("TRIP_IN", "Trips in"), ("TRIP_OUT", "Trips out")):
         t = tr[d]
         rows.append([lab, f"{t['benchmark_mph']} m/hr" if t.get("benchmark_mph") else "none", t["count"], None, r((t.get("excess_s") or 0) / 60, 1) if t.get("excess_s") is not None else None,

@@ -129,7 +129,7 @@ def stand_sheet(rows: List[Dict[str, Any]], ops: List[str], analysis: Dict[str, 
                               "rop_mph": distribution([s["rop_mph"] for s in stands]), "on_bottom_s": distribution([s["on_bottom_s"] for s in stands])},
             "stand_time": distribution([s["stand_s"] for s in stands]), "phase_benchmarks": bm_used,
             "benchmark_connection_s": _r(tgt * 60, 0) if tgt else None, "benchmark_source": (cfg.get("_benchmark_sources") or {}).get("connection_target_min")
-            or ("Thresholds › connection target" if tgt else None),
+            or ("Targets & limits › connection target" if tgt else None),
             "method": "Stand = drilling between two detected connections; footage = validated hole-depth increase; ROP = footage / on-bottom hours; "
                       "adherence = % of on-bottom time inside the planned programme range at that depth (planning reference, not a limit). "
                       "Connection excess only against an approved benchmark."}
@@ -246,7 +246,7 @@ def trip_sheet(rows: List[Dict[str, Any]], analysis: Dict[str, Any], cfg: Dict[s
         elif not string_rec:
             reason = "No active bit/BHA record with drill-pipe OD/ID at this trip - expected displacement unavailable."
         elif fill not in ("open", "closed"):
-            reason = "Pipe-fill assumption not configured (Configure › Thresholds › Trip sheet: open-end or closed-end). Both expected columns shown; no deviation computed."
+            reason = "Pipe-fill assumption not configured (Configure › Targets & limits: open-end or closed-end). Both expected columns shown; no deviation computed."
         out.append({"breakdown_s": tr.get("breakdown_s"), "definitions": tr.get("definitions"), "trip_speed_mph": tr.get("trip_speed_mph"),
                     "moving_speed_mpm": tr.get("moving_speed_mpm"), "median_stand_cycle_s": tr.get("median_stand_cycle_s"),
                     "direction": tr["direction"], "start": tr["start"], "end": tr["end"], "bit_start": tr.get("bit_start"), "bit_end": tr.get("bit_end"),

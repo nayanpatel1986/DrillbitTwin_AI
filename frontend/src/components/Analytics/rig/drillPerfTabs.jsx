@@ -2,13 +2,13 @@
 // Layout follows the approved reference designs; values come from /analytics/drilling-performance (services/drilling_perf.py).
 // Incompatible units use separate axes. Observed maps / sensitivity / scenarios are associations, not predictions.
 // "Apply to Scenario" only changes this on-screen analysis — nothing is written to the PLC or equipment.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useId, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, LineChart, ReferenceArea, ReferenceDot, ReferenceLine, ResponsiveContainer, Scatter,
     ScatterChart, Tooltip, XAxis, YAxis, ZAxis, LabelList, Area } from 'recharts';
 import { Activity, AlertTriangle, BarChart3, CheckCircle2, CircleDot, Clock, Cog, Crosshair, Database, Disc3, Download, Droplets, Flame, Fuel, Gauge,
     Hourglass, Layers, Link2, MinusCircle, PlayCircle, Ruler, ShieldCheck, Target, Thermometer, Timer, TrendingUp, Waves, Zap } from 'lucide-react';
-import { C, NA, Panel, TimeChart, Table, U, useUnit } from './drillstringTabs';
+import { C, NA, Panel, TimeChart, Table, U, heat, useBox, useUnit } from './drillstringTabs';
 import { downloadDrillPerfCsv, useEffective } from './rigApi';
 import { fmt, fmtMs, fmtTime, isNum, tickTime, mul } from './format';
 import './drillstring.css';
@@ -45,20 +45,23 @@ function StatusDot({ s }) {
     const [tone, col] = LV[s] || ['muted', '#7b8ea5'];
     return <span className={`dp-st tx-${tone}`}><i style={{ background: col }} />{s}</span>;
 }
-const rangeTxt = (r, f = 1, d = 0) => (!r || (r.min == null && r.max == null) ? '—' : r.min != null && r.max != null ? `${fmt(mul(r.min, f), d)} – ${fmt(mul(r.max, f), d)}`
+const rangeTxt = (r, f = 1, d = 0) => (!r || (r.min == null && r.max == null) ? '--' : r.min != null && r.max != null ? `${fmt(mul(r.min, f), d)} – ${fmt(mul(r.max, f), d)}`
     : r.min != null ? `≥ ${fmt(mul(r.min, f), d)}` : `≤ ${fmt(mul(r.max, f), d)}`);
 
-// multi-axis time chart (one axis per unit)
-function AxesChart({ rows, domain, span, u, lines, legend = true, dots = false }) {
+// Time chart. Lines in different units get a panel each over the same time axis: two scales on one plot make lines cross that have nothing to do with each other.
+function AxesChart({ rows, domain, span, u, lines, legend = true, dots = false, hideTime = false, syncId }) {
+    const ownSync = useId();
     const fs = Math.max(10, Math.round(10 * u));
     const axes = [...new Set(lines.map(l => l.axis))];
+    if (axes.length > 1) return <div className="ra-stack">{axes.map((a, i) => <div key={a}><AxesChart rows={rows} domain={domain} span={span} u={u} lines={lines.filter(l => l.axis === a)}
+        legend={legend} dots={dots} hideTime={i < axes.length - 1} syncId={ownSync} /></div>)}</div>;
     const last = k => { for (let i = rows.length - 1; i >= 0; i -= 1) if (isNum(rows[i][k])) return rows[i]; return null; };
-    return <ResponsiveContainer width="100%" height="100%"><ComposedChart data={rows} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+    return <ResponsiveContainer width="100%" height="100%"><ComposedChart data={rows} syncId={syncId} syncMethod="value" margin={{ top: 4, right: 4, bottom: hideTime ? 2 : 0, left: 0 }}>
         <CartesianGrid stroke={GRID} />
-        <XAxis dataKey="t" type="number" scale="time" domain={domain} allowDataOverflow tickFormatter={v => tickTime(v, span)} tick={{ fill: AXIS, fontSize: fs }} stroke={GRID} minTickGap={40 * u} />
+        <XAxis dataKey="t" type="number" scale="time" domain={domain} allowDataOverflow hide={hideTime} tickFormatter={v => tickTime(v, span)} tick={{ fill: AXIS, fontSize: fs }} stroke={GRID} minTickGap={40 * u} />
         {axes.map((a, i) => { const l = lines.find(x => x.axis === a); return <YAxis key={a} yAxisId={a} orientation={i % 2 ? 'right' : 'left'} width={(i < 2 ? 40 : 34) * u}
-            tick={{ fill: l.color, fontSize: fs - 1 }} stroke={GRID} domain={l.domain || ['auto', 'auto']} tickFormatter={v => fmt(v, l.tickDigits ?? 0)}
-            label={i < 2 ? { value: l.axisLabel || a, angle: i % 2 ? 90 : -90, position: i % 2 ? 'insideRight' : 'insideLeft', fill: AXIS, fontSize: fs - 1, style: { textAnchor: 'middle' } } : undefined} />; })}
+            tick={{ fill: AXIS, fontSize: fs }} tickCount={4} stroke={GRID} domain={l.domain || ['auto', 'auto']} tickFormatter={v => fmt(v, l.tickDigits ?? 0)}
+            label={!syncId && i < 2 ? { value: l.axisLabel || a, angle: i % 2 ? 90 : -90, position: i % 2 ? 'insideRight' : 'insideLeft', fill: AXIS, fontSize: fs - 1, style: { textAnchor: 'middle' } } : undefined} />; })}
         <Tooltip contentStyle={TIP} labelFormatter={fmtMs} formatter={(v, n) => [fmt(v, 2), n]} isAnimationActive={false} />
         {legend && <Legend verticalAlign="top" height={18 * u} iconType="square" iconSize={9} wrapperStyle={{ fontSize: fs }} />}
         {lines.map(l => <Line key={l.key} yAxisId={l.axis} dataKey={l.key} name={l.name} stroke={l.color} strokeWidth={1.6} dot={dots ? { r: 1.8, fill: l.color } : false} isAnimationActive={false} connectNulls={false} />)}
@@ -95,26 +98,30 @@ export function DpPage({ tab, tabs, data, error }) {
 const PARAMS = [['wob', 'WOB', 't', C.yellow, 1], ['rpm', 'RPM', 'rpm', C.blue, 0], ['spp_bar', 'SPP', 'bar', C.green, 0], ['torque_knm', 'Torque', 'kNm', C.red, 1], ['flow_lpm', 'Flow', 'L/min', C.cyan, 0]];
 
 function ObservedMap({ data, u }) {
+    if (!data.map.available) return <NA>{data.map.reason}</NA>;
+    return <MapDrawing data={data} u={u} />;
+}
+function MapDrawing({ data, u }) {
     const m = data.map, cur = data.current, env = data.envelope;
-    const fs = Math.max(9, Math.round(10 * u));
-    if (!m.available) return <NA>{m.reason}</NA>;
-    const W = 300, H = 190, L = 34, R = 6, T = 6, B = 24;
+    const fs = Math.max(11, Math.round(10 * u));
+    const [box, W, H] = useBox(300, 190);
+    const L = 4.6 * fs, R = 14, T = 8, B = 2.9 * fs;
     const [w0, w1] = m.wob, [r0, r1] = m.rpm;
     const X = v => L + ((v - r0) / (r1 - r0 || 1)) * (W - L - R), Y = v => H - B - ((v - w0) / (w1 - w0 || 1)) * (H - T - B);
     const vals = m.cells.map(c => c.rop), lo = Math.min(...vals), hi = Math.max(...vals);
-    const col = v => `hsl(${(120 * (v - lo)) / (hi - lo || 1)}, 75%, 45%)`;
+    const col = v => heat((v - lo) / (hi - lo || 1));
     const ew = env.wob, er = env.rpm;
-    return <svg viewBox={`0 0 ${W} ${H}`} className="dp-map" preserveAspectRatio="none" role="img" aria-label="Observed ROP by WOB and RPM">
+    return <div ref={box} className="dp-map"><svg viewBox={`0 0 ${W} ${H}`} className="dp-map-svg" role="img" aria-label="Observed ROP by WOB and RPM">
         {m.cells.map(c => <rect key={`${c.wob0}-${c.rpm0}`} x={X(c.rpm0)} y={Y(c.wob1)} width={X(c.rpm1) - X(c.rpm0)} height={Y(c.wob0) - Y(c.wob1)} fill={col(c.rop)} stroke="#061629" strokeWidth={0.5}>
             <title>{`WOB ${c.wob0}–${c.wob1} t, RPM ${c.rpm0}–${c.rpm1}: median ROP ${c.rop} m/hr (${c.n} intervals)`}</title></rect>)}
         {ew && er && <rect x={X(Math.max(r0, er.min ?? r0))} y={Y(Math.min(w1, ew.max ?? w1))} width={Math.max(0, X(Math.min(r1, er.max ?? r1)) - X(Math.max(r0, er.min ?? r0)))}
             height={Math.max(0, Y(Math.max(w0, ew.min ?? w0)) - Y(Math.min(w1, ew.max ?? w1)))} fill="none" stroke="#fff" strokeDasharray="4 3"><title>Approved programme envelope</title></rect>}
         {isNum(cur.rpm) && isNum(cur.wob) && <circle cx={X(Math.min(r1, Math.max(r0, cur.rpm)))} cy={Y(Math.min(w1, Math.max(w0, cur.wob)))} r={5} fill="#fff" stroke="#000" strokeWidth={2}><title>Current (last 30 min)</title></circle>}
-        {[0, 0.5, 1].map(f => <g key={f}><text x={X(r0 + (r1 - r0) * f)} y={H - B + 11} textAnchor="middle" fill={AXIS} fontSize={fs}>{fmt(r0 + (r1 - r0) * f, 0)}</text>
-            <text x={L - 3} y={Y(w0 + (w1 - w0) * f) + 3} textAnchor="end" fill={AXIS} fontSize={fs}>{fmt(w0 + (w1 - w0) * f, 1)}</text></g>)}
+        {[0, 0.5, 1].map(f => <g key={f}><text x={X(r0 + (r1 - r0) * f)} y={H - B + fs + 3} textAnchor={f === 1 ? 'end' : 'middle'} fill={AXIS} fontSize={fs}>{fmt(r0 + (r1 - r0) * f, 0)}</text>
+            <text x={L - 5} y={Y(w0 + (w1 - w0) * f) + 3} textAnchor="end" fill={AXIS} fontSize={fs}>{fmt(w0 + (w1 - w0) * f, 1)}</text></g>)}
         <text x={(L + W) / 2} y={H - 2} textAnchor="middle" fill={AXIS} fontSize={fs}>RPM</text>
-        <text x={9} y={(H - B) / 2} transform={`rotate(-90 9 ${(H - B) / 2})`} textAnchor="middle" fill={AXIS} fontSize={fs}>WOB (t)</text>
-    </svg>;
+        <text x={fs} y={(H - B) / 2} transform={`rotate(-90 ${fs} ${(H - B) / 2})`} textAnchor="middle" fill={AXIS} fontSize={fs}>WOB (t)</text>
+    </svg></div>;
 }
 
 function BitMini({ data, u, domain }) {
@@ -131,7 +138,7 @@ function BitMini({ data, u, domain }) {
         <div className="dp-bitcards">
             {[[Ruler, C.cyan, 'Bit Depth', fmt(bitDepth, 0), 'm'], [Clock, C.blue, 'On-bottom Hours', fmt(st.on_bottom_h, 1), 'hr'],
                 [Database, C.green, 'Bit Wear', run.wear != null ? fmt(run.wear, 0) : run.in_hole ? 'in hole' : 'no grade', run.wear != null ? '%' : ''],
-                [Cog, C.green, 'IADC Code', run.iadc.code || '—', run.iadc.valid === false ? '⚠' : '']].map(([I, col, l, v, un]) => <div key={l} title={l === 'IADC Code' ? (run.iadc.reason || 'Valid for the recorded bit type') : l === 'Bit Wear' ? 'From the IADC dull grade recorded at pull-out' : undefined}>
+                [Cog, C.green, 'IADC Code', run.iadc.code || '--', run.iadc.valid === false ? '⚠' : '']].map(([I, col, l, v, un]) => <div key={l} title={l === 'IADC Code' ? (run.iadc.reason || 'Valid for the recorded bit type') : l === 'Bit Wear' ? 'From the IADC dull grade recorded at pull-out' : undefined}>
                 <I style={{ color: col }} /><span>{l}<b>{v}{un && <small> {un}</small>}</b></span></div>)}
         </div>
         <div className="dp-bittrend"><h4>Bit Performance Trend <small>(current run, on-bottom)</small></h4>
@@ -293,7 +300,7 @@ function Optim({ data, u, domain, span, series, fs }) {
                         <div className="dp-cost">{[[Timer, 'Drilling Time', isNum(hs) ? `${fmt(hs, 1)} h` : '--', pct, `now ${fmt(hc, 1)} h`],
                             [Fuel, 'Fuel', isNum(cost.fuel_l_per_day) && isNum(hs) ? `${fmt((hs / 24) * cost.fuel_l_per_day / 1000, 1)} m³` : 'not configured', isNum(cost.fuel_l_per_day) ? pct : null, isNum(cost.fuel_l_per_day) && isNum(hc) ? `now ${fmt((hc / 24) * cost.fuel_l_per_day / 1000, 1)} m³` : 'set fuel/day'],
                             [Zap, 'Operating Cost', isNum(cost.cost_per_day) && isNum(hs) ? money((hs / 24) * cost.cost_per_day) : 'not configured', isNum(cost.cost_per_day) ? pct : null, isNum(cost.cost_per_day) && isNum(hc) ? `now ${money((hc / 24) * cost.cost_per_day)}` : 'set cost/day']].map(([I, l, v, p, sub]) =>
-                            <div key={l}><span>{l}</span><I /><b className={isNum(p) ? (p <= 0 ? 'tx-ok' : 'tx-bad') : 'tx-muted'}>{isNum(p) ? `${p > 0 ? '+' : ''}${fmt(p, 0)}%` : '—'}</b><em>{v}</em><small>{sub}</small></div>)}</div>
+                            <div key={l}><span>{l}</span><I /><b className={isNum(p) ? (p <= 0 ? 'tx-ok' : 'tx-bad') : 'tx-muted'}>{isNum(p) ? `${p > 0 ? '+' : ''}${fmt(p, 0)}%` : '--'}</b><em>{v}</em><small>{sub}</small></div>)}</div>
                         <p className="ds-note" title={cost.assumptions.join('\n')}>Assumes constant ROP ({fmt(curRop, 1)} → {fmt(scenRop, 1)} m/hr) over {fmt(cost.remaining_m, 0)} m, on-bottom time only; cost/fuel ∝ days. Hover for all assumptions.</p>
                     </>}
             </Panel>
@@ -379,7 +386,7 @@ function BitPage({ data, u, fs }) {
                     : <NA>No comparable runs (same bit size and type over this interval){b.comparison.length ? `: ${b.comparison.map(x => `${x.label} – ${x.reason}`).join('; ')}` : ''}.</NA>}
             </Panel>
             <Panel title="Bit Event Log">
-                <Table cls="ds-table-tight" head={['Date & Time', 'Depth (m)', 'Event', 'Remarks']} rows={b.events.map(e => [e.t ? fmtTime(e.t, true) : '—', fmt(e.md, 0), e.event, e.remarks])} empty="No bit events." />
+                <Table cls="ds-table-tight" head={['Date & Time', 'Depth (m)', 'Event', 'Remarks']} rows={b.events.map(e => [e.t ? fmtTime(e.t, true) : '--', fmt(e.md, 0), e.event, e.remarks])} empty="No bit events." />
             </Panel>
             <Panel title="Bit Health Status">
                 <div className="dp-health">
@@ -440,9 +447,9 @@ function Dysf({ data, u, fs }) {
             </Panel>
             <Panel title="2. Real-time Dysfunction Status" sub="(median of last 10 windows)">
                 <table className="ds-table dp-dstat"><thead><tr><th>Parameter</th><th>Current</th><th>Watch / Alert</th><th>Status</th></tr></thead><tbody>
-                    {d.table.map(x => <tr key={x.key} title={x.reason || d.definitions[x.key] || ''}><td>{x.label}</td><td>{isNum(x.current) ? `${fmt(x.current, x.unit === '%' ? 1 : 2)}${x.unit ? ` ${x.unit}` : ''}` : '—'}</td>
-                        <td>{x.watch != null || x.alert != null ? `${x.watch ?? '—'} / ${x.alert ?? '—'}` : '—'}</td><td><StatusDot s={x.status} /></td></tr>)}
-                    <tr title={d.score_method}><td><b>Dysfunction Risk</b></td><td>{isNum(d.score) ? `${fmt(d.score, 0)}/100` : '—'}</td><td>indicator</td><td><StatusDot s={d.band ? { Low: 'Normal', Elevated: 'Watch', High: 'Alert' }[d.band] : 'Unknown'} /></td></tr>
+                    {d.table.map(x => <tr key={x.key} title={x.reason || d.definitions[x.key] || ''}><td>{x.label}</td><td>{isNum(x.current) ? `${fmt(x.current, x.unit === '%' ? 1 : 2)}${x.unit ? ` ${x.unit}` : ''}` : '--'}</td>
+                        <td>{x.watch != null || x.alert != null ? `${x.watch ?? '--'} / ${x.alert ?? '--'}` : '--'}</td><td><StatusDot s={x.status} /></td></tr>)}
+                    <tr title={d.score_method}><td><b>Dysfunction Risk</b></td><td>{isNum(d.score) ? `${fmt(d.score, 0)}/100` : '--'}</td><td>indicator</td><td><StatusDot s={d.band ? { Low: 'Normal', Elevated: 'Watch', High: 'Alert' }[d.band] : 'Unknown'} /></td></tr>
                 </tbody></table>
             </Panel>
         </div>

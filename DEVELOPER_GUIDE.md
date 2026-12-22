@@ -20,7 +20,8 @@ DrillbitTwin_Windows_Offline/
 ├── analytics_bridge.py                  Hot-patch analytics on port 18002 without a restart
 ├── modbus_optimize.py                   Optional: fewer Modbus requests per poll (read-only)
 ├── config.env                           Credentials & switches (DB, MQTT, JWT, WITSML…)
-├── nginx.conf.template                  Web-server template (@WEBPORT@/@APIPORT@/@WEBROOT@)
+├── nginx.conf.template                  Web-server template (@WEBPORT@/@APIPORT@/@LIVEPORT@/@WEBROOT@)
+├── native/                              Go live-readings gateway and Rust history engine (see native/README.md)
 ├── package_zip.py / verify_*.py         Packaging and post-install self-checks
 ├── README.txt / PACKAGE_CONTENTS.txt    End-user install notes (not for developers)
 │
@@ -70,6 +71,7 @@ DrillbitTwin_Windows_Offline/
 │   ├── nginx/                           Web server (also writes logs/access.log)
 │   ├── mosquitto/                       MQTT broker
 │   ├── node/                            Node.js, only needed to rebuild the frontend
+│   ├── native/                          Built from native/: drillbit_gateway.exe, drillbit_history.dll (optional)
 │   ├── go2rtc/                          Optional RTSP→browser camera converter
 │   └── influx/, llm/                    Legacy history migration, local AI model
 │
@@ -108,7 +110,7 @@ TimescaleDB  telemetry.modbus   (time, tags JSONB, fields JSONB)
 ```
 
 **Ports** (all bound to the PC, nothing public): PostgreSQL `15432`, MQTT `11883`,
-FastAPI `18000`, nginx `8081`, launcher control `18091`, temporary analytics bridge `18002`.
+FastAPI `18000`, nginx `8081`, launcher control `18091`, temporary analytics bridge `18002`, optional live-readings gateway `18005`.
 
 **Freshness rule.** A value is `LIVE` only while its own sample is younger than 10 s
 (`telemetry_contract.record_quality`, mirrored in `frontend/src/telemetry.js`). Anything else is
@@ -121,7 +123,8 @@ FastAPI `18000`, nginx `8081`, launcher control `18091`, temporary analytics bri
 | Area | Files | What it does |
 |---|---|---|
 | Telemetry core | `timescale.py`, `telemetry_contract.py`, `analytics.py`, `websocket_server.py` | Reads TimescaleDB, field registry + unit conversion + quality, 1 s WebSocket broadcast |
-| Collector config | `telegraf_sync.py`, `modbus_config.py`, `modbus_router.py`, `modbus_control.py` | Generates `data/telegraf.conf` from the DB register map; DAQ-10 CRUD |
+| Collector config | `telegraf_sync.py`, `modbus_config.py` | Generates `data/telegraf.conf` from the DB register map; DAQ-10 CRUD |
+| PLC commands (off by default) | `plc_write_policy.py` (★ the rules), `modbus_router.py`, `modbus_control.py` | The only path that can send a value to a PLC |
 | Rig Analytics | `drilling_analytics.py` (classifier, KPIs), `drilling_analytics_api.py` (★ 3 100 lines, every `/analytics/*` endpoint, caching, alert engine thread) | Operation classification, ROP/connections/NPT, caching, CSV export |
 | Alerts | `alerts.py` (pure rules + lifecycle), `alerts_store.py` (DB events) | Operational alerts; **off until approved values are entered** |
 | Analytics pages | `drilling_perf.py`, `rig_performance.py`, `overview.py`, `predictive.py`, `drillstring.py`, `wellbore_intel.py`, `hydraulics.py`, `sheets.py`, `analytics_health.py`, `data_status.py` | One module per analytics screen |
@@ -165,7 +168,7 @@ cd backend
 ..\runtime\python\python.exe -m pytest -q tests\test_alerts.py tests\test_drilling_analytics.py
 ```
 
-Set `DATABASE_URL=sqlite:///./test.db` and `JWT_SECRET=test-only` if a suite asks for them.
+`pytest` on its own, from `backend/`, runs everything; `tests/conftest.py` supplies a throw-away database.
 WITSML `check_*.py` files are manual trial scripts, not pytest suites.
 
 **Frontend tests** (plain Node, no test runner):
@@ -189,7 +192,8 @@ Backend changes need the app restarted (or `analytics_bridge.py install` for ana
 
 ## 6. House rules you must keep
 
-1. **The PLC is read-only.** Modbus function codes 3/4 only. Never write a value or command.
+1. **The PLC is read-only unless the rig switches writing on.** Modbus function codes 3/4 only. Any command must go through
+   `services/plc_write_policy.py`; never add a second path or an exemption.
 2. **Never invent a number.** No fallback zeros, no estimated KPIs. Missing data renders `—`
    with the reason in the tooltip.
 3. **No unapproved thresholds.** Alert limits stay empty until the rig signs them off; a rule

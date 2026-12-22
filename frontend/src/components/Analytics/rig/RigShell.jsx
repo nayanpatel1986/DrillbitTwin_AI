@@ -203,7 +203,7 @@ function ConfigSummary({ data }) {
 // ---------------------------------------------------------------- sensor plausibility warnings (display only, live data)
 const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 // Sensor plausibility warnings. Each rule runs only when its approved values are entered in
-// Configure › Thresholds › Sensor warnings (nothing is assumed). Live values from the realtime feed (WOB / hook load t, flow L/min).
+// Configure › Detection rules › Sensor warnings (nothing is assumed). Live values from the realtime feed (WOB / hook load t, flow L/min).
 function useSensorWarnings() {
     const { data } = useRealtimeData();
     const cq = useApiGet('/analytics/config', {}, []);
@@ -300,11 +300,10 @@ function RigShellFrame({ title, data, loading, error, refresh, selection, childr
             {!hideRange && <button type="button" className="ra-icon-btn" onClick={exportCsv} disabled={exporting || !data} title={simulated ? 'Download simulated data (labelled SIMULATED)' : 'Download the selected period as CSV'}><Download size={14} />{exporting ? 'Exporting' : 'CSV'}</button>}
             {exportError && <span className="ra-err">{exportError}</span>}
         </header>
-        <div className="ra-subhead"><Selectors data={data} /></div>
         <WellPeriodNote data={data} />
-        <nav className="ra-tabs" aria-label="Rig Analytics pages">
+        <div className="ra-navrow"><nav className="ra-tabs" aria-label="Rig Analytics pages">
             {RIG_TABS.map(([label, path]) => <Link key={path} to={path} className={pathname === path ? 'is-active' : ''} aria-current={pathname === path ? 'page' : undefined}>{label}</Link>)}
-        </nav>
+        </nav><div className="ra-subhead"><Selectors data={data} /></div></div>
         {subtabs && <SubTabs items={subtabs} />}
         {error && <div className="ra-error" role="alert">{error}{data ? ' Showing the last loaded result.' : ''}</div>}
         {data?.db_ok === false && <div className="ra-error" role="alert">Historian database unavailable: {data.db_error || 'no connection'}. Values are not shown rather than shown as zero.</div>}

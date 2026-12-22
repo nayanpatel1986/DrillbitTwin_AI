@@ -252,7 +252,7 @@ function Connections({ data, u }) {
         </div>
         <div className="ds-row" style={MID}>
             <Panel title="Connection Timeline" sub="(Last 24 Hours)">
-                {nonePhase ? <NA>Connection phases need slips status codes or a hook-load slips threshold (Configure › Thresholds).</NA>
+                {nonePhase ? <NA>Connection phases need slips status codes or a hook-load slips threshold (Configure › Ratings &amp; sensors).</NA>
                     : <Timeline rows={rows} w0={tw.start} w1={tw.stop} tz={data.timezone} u={u} empty="No connections in the last 24 hours." />}
             </Panel>
             <Panel title="Connection Distribution" sub="(Today, time by phase)">
@@ -398,7 +398,7 @@ function IltNpt({ data, u }) {
                     <tr><td>Total ILT</td><td>{data.ilt_reason ? '--' : dur(k.ilt_s)}</td><td>{pct(k.ilt_pct)}</td><td>{k.ilt_events ?? '--'}</td></tr>
                     <tr><td>Total NPT</td><td>{dur(k.npt_s)}</td><td>{pct(k.npt_pct)}</td><td>{data.npt.count}</td></tr>
                     {nptRows.map(([l, s, n]) => <tr key={l}><td>{l}</td><td>{dur(s)}</td><td>{pct(cov ? (100 * s) / cov : null)}</td><td>{n}</td></tr>)}
-                    <tr className="rp-total"><td>Total Loss (ILT + NPT)</td><td>{dur(data.loss_total_s)}</td><td>{pct(cov ? (100 * data.loss_total_s) / cov : null)}</td><td>—</td></tr>
+                    <tr className="rp-total"><td>Total Loss (ILT + NPT)</td><td>{dur(data.loss_total_s)}</td><td>{pct(cov ? (100 * data.loss_total_s) / cov : null)}</td><td>--</td></tr>
                 </tbody></table></div>
             </Panel>
         </div>

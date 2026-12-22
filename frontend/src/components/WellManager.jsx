@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import api, { getPreference, setPreference } from '../api';
-import { Gauge, ArrowDownCircle, MapPin, LogOut, MessageSquare, Layers, Truck } from 'lucide-react';
+import { Gauge, ArrowDownCircle, MapPin, LogOut, Layers, Truck } from 'lucide-react';
 import { useRealtimeData } from '../hooks/useRealtimeData';
 import SetDepthModal from './SetDepthModal';
 import WellManagementModal from './WellManagementModal';
 import CentralMessageModal from './CentralMessageModal';
 import { isViewer } from '../auth';
 import { operationState } from '../pages/drillingOverviewModel';
+import { STATUS_HEX } from '../display';
 
 export default function WellManager({ role }) {
     const [activeWell, setActiveWell] = useState(null);
@@ -58,11 +59,9 @@ export default function WellManager({ role }) {
     const depth = getVal('Depth');
     const bitDepth = getVal('BitDepth');
     const rigActivity = getActivityLabel();
-    // same colours as the Drilling Overview operation plate
-    const OP_HEX = { DRILLING_ROTARY: '#4ade80', DRILLING_SLIDE: '#4ade80', REAMING: '#fbbf24', CIRCULATING: '#22d3ee',
-        CONNECTION: '#a78bfa', TRIP_IN: '#60a5fa', TRIP_OUT: '#60a5fa', STATIONARY: '#94a3b8' };
-    const activityHex = OP_HEX[operation.op] || (rigActivity.startsWith('DRILLING') ? '#4ade80' : rigActivity.startsWith('TRIP') ? '#60a5fa'
-        : rigActivity.startsWith('REAMING') ? '#fbbf24' : rigActivity.startsWith('CONNECTION') ? '#a78bfa' : rigActivity.startsWith('CIRCULATING') ? '#22d3ee' : '#94a3b8');
+    // An operation is a state, not an alarm: green while making hole, blue for the rest, grey when unknown.
+    const activityHex = rigActivity.startsWith('DRILLING') ? STATUS_HEX.ok
+        : !operation.op || rigActivity.startsWith('UNKNOWN') ? STATUS_HEX.off : STATUS_HEX.info;
 
     const fetchWell = async () => {
         try {
@@ -97,6 +96,12 @@ export default function WellManager({ role }) {
             setCurrentTime(new Date());
         }, 1000);
         return () => clearInterval(timer);
+    }, []);
+
+    useEffect(() => {
+        const show = () => setIsCentralMessageOpen(true);
+        window.addEventListener('open_central_messages', show);
+        return () => window.removeEventListener('open_central_messages', show);
     }, []);
 
     const handleTrigger = () => {
@@ -157,7 +162,7 @@ export default function WellManager({ role }) {
 
     return (
         <>
-            <div className="hdr-d relative z-40 flex items-center gap-2.5 px-3" style={{ height: 76, background: 'linear-gradient(180deg, #2a2d33, #1c1e22)', borderBottom: '3px solid #f59e0b' }}>
+            <div className="hdr-d relative z-40 flex items-center gap-2.5 px-3" style={{ height: 76, background: 'linear-gradient(90deg, #0a1020, #0f1a33 50%, #0a1020)', borderBottom: '1px solid rgba(99,102,241,0.3)' }}>
                 <style>{`
                     @media (max-width: 1599px) {
                         .hdr-d { gap: 6px !important; padding-left: 6px !important; padding-right: 6px !important; }
@@ -171,18 +176,12 @@ export default function WellManager({ role }) {
                         .hdr-d .hdr-page svg { display: none; }
                     }
                 `}</style>
-                {/* Rig name (amber) - click to edit when no well is active; the active well's rig ID is shown otherwise */}
-                <div
-                    className={`hdr-rig shrink-0 flex items-center gap-2.5 pl-4 uppercase ${!activeWell && !isEditingRigName ? 'cursor-pointer hover:brightness-110' : ''}`}
-                    style={{ height: 50, background: '#f59e0b', color: '#1c1917', clipPath: 'polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%)', paddingRight: 34 }}
-                    onClick={!activeWell && !isEditingRigName ? () => { setTempRigName(rigName); setIsEditingRigName(true); } : undefined}
-                    title={activeWell ? 'Rig ID from active well; edit it in Well Management' : 'Click to edit rig name'}
-                >
-                    <Truck size={20} strokeWidth={2.4} />
-                    <span className="flex flex-col" style={{ lineHeight: 1 }}>
-                        <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.16em', opacity: 0.75 }}>Rig name</span>
-                        {isEditingRigName && !activeWell ? (
-                            <input
+                {/* Rig name - click to edit when no well is active; the active well's rig ID is shown otherwise */}
+                <HdrPill icon={Truck} label="Rig name" color="#a78bfa"
+                         onClick={!activeWell && !isEditingRigName ? () => { setTempRigName(rigName); setIsEditingRigName(true); } : undefined}
+                         title={activeWell ? 'Rig ID from active well; edit it in Well Management' : 'Click to edit rig name'}
+                         value={isEditingRigName && !activeWell ? (
+                             <input
                                  type="text"
                                  autoFocus
                                  value={tempRigName}
@@ -205,20 +204,16 @@ export default function WellManager({ role }) {
                                          setIsEditingRigName(false);
                                      }
                                  }}
-                                 className="w-[170px] border border-stone-800/60 bg-white/40 px-1 py-0.5 text-[17px] font-black text-stone-900 outline-none"
+                                 className="w-[170px] rounded border border-violet-300/50 bg-slate-950/60 px-1 py-0.5 text-[17px] font-black text-white outline-none"
                              />
-                        ) : (
-                            <span className="max-w-[240px] truncate" style={{ fontSize: 19, fontWeight: 900, letterSpacing: '0.06em', marginTop: 3 }}>{activeWell ? (activeWell.rig?.trim() || 'NOT SET') : rigName}</span>
-                        )}
-                    </span>
-                </div>
+                         ) : (activeWell ? (activeWell.rig?.trim() || 'NOT SET') : rigName)} />
 
                 {/* Operator: global alarm toggle */}
                 {isOperatorRole && (
                     <button
                         type="button"
                         onClick={toggleAlarms}
-                        className="shrink-0 px-4 uppercase transition-transform active:scale-95"
+                        className="shrink-0 rounded-full px-5 uppercase transition-transform active:scale-95"
                         style={{ height: 50, fontSize: 12, fontWeight: 900, letterSpacing: '0.1em',
                                  color: globalAlarmsEnabled ? '#0b1220' : '#fff',
                                  background: globalAlarmsEnabled ? '#e2e8f0' : '#991b1b',
@@ -243,8 +238,8 @@ export default function WellManager({ role }) {
                     <button
                         type="button"
                         onClick={() => { localStorage.removeItem('token'); window.location.href = '/login'; }}
-                        className="flex shrink-0 items-center justify-center transition-colors hover:brightness-125 focus:outline-none focus:ring-2 focus:ring-amber-300/60"
-                        style={{ width: 48, height: 50, background: '#33363d', border: '1px solid #4b4f58', color: '#fbbf24' }}
+                        className="flex shrink-0 items-center justify-center rounded-full transition-colors hover:brightness-125 focus:outline-none focus:ring-2 focus:ring-sky-300/60"
+                        style={{ width: 48, height: 48, background: 'rgba(15,23,42,0.6)', border: '1px solid rgba(148,163,184,0.45)', color: '#e2e8f0' }}
                         title="Logout"
                         aria-label="Logout"
                     >
@@ -263,14 +258,6 @@ export default function WellManager({ role }) {
                 onClose={() => setIsWellModalOpen(false)}
                 onWellChanged={fetchWell}
             />
-            <button
-                onClick={() => setIsCentralMessageOpen(true)}
-                className="central-fab fixed bottom-3 right-3 z-[110] inline-flex items-center gap-2 rounded-xl border border-cyan-400/40 bg-cyan-500 px-3 py-1.5 text-[11px] font-black uppercase tracking-[0.12em] text-[#041726] shadow-[0_8px_20px_rgba(34,211,238,0.25)] transition hover:translate-y-[-1px] hover:bg-cyan-400"
-                title="Open Central Message Centre"
-            >
-                <MessageSquare size={20} strokeWidth={2.4} />
-                Central Messages
-            </button>
             <CentralMessageModal
                 isOpen={isCentralMessageOpen}
                 onClose={() => setIsCentralMessageOpen(false)}
@@ -292,18 +279,19 @@ function HdrPill({ icon: Icon, label, value, unit, sub, color, grow = 1, onClick
         <div
             onClick={onClick}
             title={title}
-            className={`hdr-pill flex min-w-0 items-center gap-3 pl-3 transition-[filter,transform] ${onClick ? 'cursor-pointer hover:brightness-125' : ''}`}
-            style={{ flex: `${grow} 1 0`, paddingRight: 16, height: 52,
-                     background: '#33363d', border: '1px solid #4b4f58', borderTop: `3px solid ${color}` }}
+            className={`hdr-pill flex min-w-0 items-center gap-3 rounded-full pl-2 transition-[filter,transform] ${onClick ? 'cursor-pointer hover:brightness-125' : ''}`}
+            style={{ flex: `${grow} 1 0`, paddingRight: 18, height: 52,
+                     background: `linear-gradient(90deg, ${hexA(color, 0.24)}, rgba(15,23,42,0.6))`,
+                     border: `1px solid ${hexA(color, 0.45)}`, boxShadow: `0 0 18px -6px ${hexA(color, 0.7)}` }}
         >
-            <span className="hdr-ic flex shrink-0 items-center justify-center" style={{ width: 26, height: 26, color }}>
-                <Icon size={20} strokeWidth={2.3} />
+            <span className="hdr-ic flex shrink-0 items-center justify-center rounded-full" style={{ width: 38, height: 38, background: color, color: '#0b1220', boxShadow: `0 0 12px ${color}` }}>
+                <Icon size={19} strokeWidth={2.5} />
             </span>
             <span className="flex min-w-0 flex-col" style={{ gap: 4 }}>
-                <span className="truncate uppercase" style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: '0.14em', color: '#d6d3d1', lineHeight: 1 }}>{label}</span>
+                <span className="truncate uppercase" style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: '0.16em', color: '#cbd5e1', lineHeight: 1 }}>{label}</span>
                 <span className="flex min-w-0 items-baseline gap-1.5" style={{ lineHeight: 1 }}>
-                    <span id={valueId} className="hdr-val truncate tabular-nums" style={{ fontSize: 21, fontWeight: 900, color: '#fafaf9' }}>{value}</span>
-                    {unit && <span style={{ fontSize: 12, fontWeight: 800, color: '#fbbf24' }}>{unit}</span>}
+                    <span id={valueId} className="hdr-val truncate tabular-nums" style={{ fontSize: 21, fontWeight: 900, color: '#fff' }}>{value}</span>
+                    {unit && <span style={{ fontSize: 12, fontWeight: 800, color }}>{unit}</span>}
                     {sub && <span className="hdr-sub truncate" style={{ fontSize: 11, fontWeight: 800, color: '#a5b4fc', marginLeft: 6 }}>{sub}</span>}
                 </span>
             </span>

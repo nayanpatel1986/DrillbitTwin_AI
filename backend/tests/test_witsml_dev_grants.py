@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 
+import pytest
 import requests
 from sqlalchemy import create_engine, text
 
@@ -14,7 +15,7 @@ from services.witsml_dev_access import DEV_DB, install_dev_access
 
 def test_grants_are_atomic_and_admin_only():
     if os.getenv('DATABASE_URL') != DEV_DB:
-        raise RuntimeError('Disposable WITSML development database required')
+        pytest.skip('needs the disposable WITSML development database (tests/init_witsml_dev_db.py)')
     engine = create_engine(DEV_DB)
     install_dev_access(engine)
     suffix = uuid.uuid4().hex[:12]

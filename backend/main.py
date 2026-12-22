@@ -1,3 +1,4 @@
+import asyncio
 from services.isolated_app_mode import configure as configure_isolated_app
 
 ISOLATED_TEST = configure_isolated_app()
@@ -21,6 +22,7 @@ from dotenv import load_dotenv
 
 # Analytics engine and WebSocket imports
 from services.analytics import engine as analytics_engine
+from services import native_history
 from services.websocket_server import ws_manager, websocket_endpoint
 
 # Router imports
@@ -178,6 +180,7 @@ async def startup_event():
             print('Power plant analytics started (isolated test).')
         return
     # Connect WebSocket manager to analytics engine
+    ws_manager.loop = asyncio.get_running_loop()
     analytics_engine.ws_manager = ws_manager
     db = SessionLocal()
     try:
@@ -328,7 +331,7 @@ def apply_edr_aliases(row: Dict):
 def trim_history_rows(rows, selected: List[str], queried_fields: List[str]):
     if not selected and not queried_fields:
         return rows
-    keep = set(selected) | set(queried_fields) | {"time", "timestamp", "_time", "_quality", "_normalized_contract", "_sample_interval_ms"}
+    keep = set(selected) | set(queried_fields) | {"time", "timestamp", "_time", "_quality", "_normalized_contract", "_interval_ms"}
     trimmed = []
     for row in rows:
         if not isinstance(row, dict):
@@ -604,7 +607,8 @@ app.include_router(rig_router)
 def health_check():
     return {
         "status": "ok", 
-        "live_mode": LIVE_MODE
+        "live_mode": LIVE_MODE,
+        "history_engine": native_history.status(),
     }
 
 @app.websocket("/ws/realtime")
@@ -612,7 +616,7 @@ async def realtime_websocket(websocket: WebSocket):
     await websocket_endpoint(websocket)
 
 @app.get("/ws/stats")
-async def websocket_stats():
+async def websocket_stats(_: User = Depends(get_current_user)):
     return ws_manager.get_stats()
 
 if __name__ == "__main__":

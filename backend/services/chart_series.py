@@ -63,8 +63,8 @@ def envelope_history_rows(env, fields, bucket, discrete=()):
     half = max(bucket / 2.0, 0.001)
     for bucket_epoch in sorted(buckets):
         held = buckets[bucket_epoch]
-        low = {"time": bucket_epoch, "_sample_interval_ms": int(bucket * 1000)}
-        high = {"time": bucket_epoch + half, "_sample_interval_ms": int(bucket * 1000)}
+        low = {"time": bucket_epoch, "_interval_ms": int(bucket * 1000)}
+        high = {"time": bucket_epoch + half, "_interval_ms": int(bucket * 1000)}
         for field, value in held.items():
             if fields and field not in fields:
                 continue
@@ -74,6 +74,6 @@ def envelope_history_rows(env, fields, bucket, discrete=()):
                 low[field] = value["vmin"]
                 high[field] = value["vmax"]
         rows.append(low)
-        if any(k not in ("time", "_sample_interval_ms") for k in high):
+        if any(k not in ("time", "_interval_ms") for k in high):
             rows.append(high)
     return rows

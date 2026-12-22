@@ -13,4 +13,20 @@ Not in this repository (by design): `config.env` and all passwords, databases (`
 `config.env` (`ADMIN_PASSWORD`, `OPERATOR_PASSWORD`). Model files are obtained through the approved transfer process
 listed in `Claude outputs/DrillbitTwin_LocalAI_Bundle_v1.0.0/TO_TRANSFER.txt`.
 
-Safety: analytics and the assistant are read-only towards PLCs and rig equipment; no set points or commands are written.
+## Sending values to the PLC
+
+Off by default: DrillBit Twin monitors, it does not command. Analytics and the assistant can never write.
+Depth setting, zeroing, calibration and set points work only when `config.env` contains both
+
+    PLC_WRITES_ENABLED=1
+    MANAGER_PIN=<at least 4 digits>
+
+and then every write needs a signed-in operator, the PIN, a register in the saved map with an approved minimum and
+maximum, and an entry in the `plc_write_audit` table made before anything is sent. Generator controllers and the gas skid
+are never written. The rules live in one file, `backend/services/plc_write_policy.py`.
+
+Optional, also off by default:
+
+* `TWINSTOP_HOOTER_HOST=<PLC address>` lets the rig hooter follow the on-screen alarm (needs `PLC_WRITES_ENABLED=1`).
+* `KIOSK_USERNAME=<operator account>` lets the rig PC's own screen sign in without a password at `/operator-autologin`.
+  Other computers are refused, and an administrator account is never accepted.

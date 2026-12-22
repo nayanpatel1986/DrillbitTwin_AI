@@ -11,11 +11,12 @@ against one data scope (real or demo) without changing the active mode:
 """
 from typing import Any, Dict, List, Optional
 
-TH = "Rig Analytics › Configure › Thresholds"
+TL = "Rig Analytics › Configure › Targets & limits"
+RS = "Rig Analytics › Configure › Ratings & sensors"
+DR = "Rig Analytics › Configure › Detection rules"
 REC = "Rig Analytics › Configure › Records"
 PRG = "Rig Analytics › Configure › Well programme"
 RIG = "Rig Analytics › Configure › Rig profile"
-DS = "Rig Analytics › Configure › Data source"
 MB = "Settings › Modbus Configuration › DAQ-10 registers (administrator)"
 WELL = "Main menu › Well (create / activate the well)"
 
@@ -24,14 +25,14 @@ TYPE_LABEL = {"auto": "Automatic (PLC / historian)", "manual": "Manual measureme
 
 def _tag(key, label, tag, unit, conv, used_by):
     return {"id": f"tag:{key}", "label": label, "type": "auto", "source": tag, "unit": unit, "conversion": conv,
-            "where": f"{MB} › {tag.split(' ')[0]}; unit check: {DS} › Sensor unit verification", "when": "Continuous (mapping once; re-check after sensor or PLC changes)",
+            "where": f"{MB} › {tag.split(' ')[0]}; unit check: {RS} › Sensor unit verification", "when": "Continuous (mapping once; re-check after sensor or PLC changes)",
             "validation": "Finite numeric samples; stale > 60 s, flat-line and spike checks (Analytics Health)", "effective": "Each sample time-stamped by the collector",
             "check": ("tag", key), "used_by": used_by}
 
 
 def _cfg(key, label, group, unit, when, used_by, validation="Number > 0", default_ok=False):
     return {"id": f"cfg:{key}", "label": label, "type": "config", "source": f"config field `{key}`", "unit": unit,
-            "where": f"{TH} › {group} › {label}", "when": when, "validation": validation,
+            "where": f"{group} › {label}", "when": when, "validation": validation,
             "effective": "Saved as a new configuration revision per rig; past periods use the revision in force then",
             "check": ("cfg", key, default_ok), "used_by": used_by}
 
@@ -140,7 +141,7 @@ INPUTS: List[Dict[str, Any]] = [
     _rec("rec:surface", "Surface lines (standpipe, hose, gooseneck: length & ID)", "rig_equipment", "surface_lines", "Rig, pumps & surface lines", "Surface lines",
          "m, in", "Initially; after surface equipment changes", "surface pressure loss in modelled SPP", typ="config", validation="each line: length > 0, ID > 0"),
     _rec("rec:block", "Travelling block + top drive weight", "rig_equipment", "block_weight_t", "Rig, pumps & surface lines", "Travelling block + top drive weight",
-         "t", "Initially; after block / top drive change", "T&D hook-load model, Health hook-load-in-slips check (Thresholds value takes precedence)", typ="config"),
+         "t", "Initially; after block / top drive change", "T&D hook-load model, Health hook-load-in-slips check (Ratings & sensors value takes precedence)", typ="config"),
     _rec("rec:ratings", "Equipment ratings (pump pressure, hook load, top drive torque)", "rig_equipment", "pump_rating_psi", "Rig, pumps & surface lines",
          "Pump pressure rating / Hook load rating / Top drive torque rating", "psi, t, kNm", "Initially", "shown as '≤ rating' in Predictive constraints only when no approved limit is set",
          typ="config"),
@@ -155,7 +156,7 @@ INPUTS: List[Dict[str, Any]] = [
          "When an approved profile is issued", "mud-weight window, overbalance, ECD-to-FG margin, wellbore risk", validation="≥ 2 points, PP < FG"),
     _rec("rec:fit", "LOT / FIT result", "fit", "emw_sg", "LOT / FIT", "Test type / EMW (MD = shoe)", "sg, m", "After each test", "fracture limit at the shoe"),
     _rec("rec:psd", "Cuttings particle-size distribution", "psd", "bins", "Cuttings PSD", "size µm, % by mass", "µm, %", "When measured",
-         "cuttings size for transport model (otherwise the Thresholds cuttings size)"),
+         "cuttings size for transport model (otherwise the Targets & limits cuttings size)"),
     _rec("rec:calibration", "Sensor calibration records (incl. tank level/strapping, flow paddle, WOB/hook load)", "calibration", "tag", "Sensor calibrations",
          "Sensor tag / Result / Interval / Certificate", "days", "After each calibration on the rig", "Analytics Health › Sensor Health calibration status (due/overdue)",
          check=("rec", "calibration", "tag")),
@@ -163,61 +164,61 @@ INPUTS: List[Dict[str, Any]] = [
      "where": "Rig Analytics › Configure › Offset wells › Import offset well (CSV)", "when": "Before drilling; when new offsets are approved", "validation": "Header as template; MD increasing",
      "effective": "Stored per well", "check": ("offsets",), "used_by": "Predictive › Offset Comparison, benchmark ROP"},
 
-    # ---------------------------------------------------------------- B. engineering configuration (Thresholds)
+    # ---------------------------------------------------------------- B. engineering configuration
     {"id": "cfg:torque_unit", "label": "Torque unit of the TORQUE tag", "type": "config", "source": "config field `torque_unit`", "unit": "kNm | daNm | Nm | ft-lbf",
-     "where": f"{TH} › Depth, ROP & MSE › Torque unit", "when": "Once (after checking the DAQ torque channel)", "validation": "one of kNm / Nm / ft-lbf",
+     "where": f"{RS} › Slips and torque signals › Torque tag unit", "when": "Once (after checking the DAQ torque channel)", "validation": "one of kNm / daNm / Nm / ft-lbf",
      "effective": "Configuration revision", "check": ("cfg", "torque_unit", False), "used_by": "MSE, torque limit, T&D torque, torque predictions"},
     {"id": "cfg:units_verified", "label": "Engineering confirmation of WOB / RPM / torque / volume units", "type": "config", "source": "config field `unit_verification`",
-     "unit": "—", "where": f"{DS} › Sensor unit verification", "when": "Once; after sensor or PLC scaling changes",
+     "unit": "—", "where": f"{RS} › Sensor unit verification", "when": "Once; after sensor or PLC scaling changes",
      "validation": "who verified, reference (calibration certificate / DAQ setup sheet), date", "effective": "Configuration revision",
      "check": ("verif",), "used_by": "turns 'unverified' inputs into 'available' in this readiness view and in Analytics Health"},
     {"id": "cfg:active_tanks", "label": "Active tank selection", "type": "config", "source": "config field `active_tanks`", "unit": "tanks",
-     "where": f"{TH} › Mud volume › Active tanks", "when": "When the active system line-up changes", "validation": "at least one tank",
+     "where": f"{TL} › Mud volume & trip sheet › Active system tanks", "when": "When the active system line-up changes", "validation": "at least one tank",
      "effective": "Configuration revision", "check": ("cfg", "active_tanks", False), "used_by": "active volume, gain/loss indicators, flowback"},
     {"id": "cfg:slips", "label": "Slips detection (slips 'in' codes or hook-load threshold)", "type": "config", "source": "config `slips_in_codes` / `slips_hookload_t`",
-     "unit": "code / t", "where": f"{TH} › Connections › Slips 'in' codes / In slips when hook load below", "when": "Once per rig",
+     "unit": "code / t", "where": f"{RS} › Slips and torque signals", "when": "Once per rig",
      "validation": "numbers", "effective": "Configuration revision", "check": ("cfg_any", ["slips_in_codes", "slips_hookload_t"]),
      "used_by": "connection phases, pre/post-connection benchmarks"},
-    _cfg("stand_length_m", "Stand length", "Trips", "m", "Once per rig / pipe class", "trip stand detection, stand counts", default_ok=False),
-    _cfg("connection_target_min", "Approved connection target (if no benchmark record)", "Connections", "min", "When approved", "ILT, connection efficiency"),
-    _cfg("trip_rate_target_mph", "Approved trip rate target (if no benchmark record)", "Drillstring limits & torque/drag model", "m/hr", "When approved", "trip ILT, trip efficiency"),
-    _cfg("ff_open", "Open-hole friction factor", "Drillstring limits & torque/drag model", "—", "Per section; after calibration against measured hook loads", "T&D model", "0.05–0.6"),
-    _cfg("ff_cased", "Cased-hole friction factor", "Drillstring limits & torque/drag model", "—", "Per section", "T&D model (cased part)", "0.05–0.6"),
-    _cfg("torque_limit_knm", "Approved torque limit", "Drillstring limits & torque/drag model", "kNm", "When approved / per string", "torque utilisation, constraints"),
-    _cfg("trip_speed_limit_mps", "String speed limit (surge/swab)", "Drillstring limits & torque/drag model", "m/s", "Per section", "String Speed over-limit, trip checks"),
-    _cfg("hookload_limit_t", "Approved hook-load limit", "Predictive: limits & cost inputs", "t", "When approved", "Predictive constraints"),
-    _cfg("spp_limit_psi", "Approved SPP limit", "Predictive: limits & cost inputs", "psi", "When approved", "Predictive constraints"),
-    _cfg("cuttings_ds_in", "Cuttings size", "Hole cleaning & wellbore limits", "in", "Per section (or from PSD record)", "slip velocity, cuttings concentration"),
-    _cfg("cuttings_sg", "Cuttings density", "Hole cleaning & wellbore limits", "sg", "Per section", "slip velocity, cuttings concentration"),
-    _cfg("av_min_mps", "Minimum annular velocity (approved)", "Hole cleaning & wellbore limits", "m/s", "Per section", "hole-cleaning status"),
-    _cfg("cuttings_max_pct", "Maximum cuttings concentration (approved)", "Hole cleaning & wellbore limits", "%", "Per section", "hole-cleaning status"),
-    _cfg("overbalance_min_sg", "Minimum overbalance (approved)", "Hole cleaning & wellbore limits", "sg", "Per section", "well-balance status"),
-    _cfg("frac_margin_min_sg", "Minimum ECD-to-FG margin (approved)", "Hole cleaning & wellbore limits", "sg", "Per section", "well-balance status, ECD constraint"),
-    _cfg("drag_max_t", "Maximum drag (approved)", "Hole cleaning & wellbore limits", "t", "Per section", "drag indicator level"),
-    _cfg("spp_change_max_pct", "SPP change limit at steady flow", "Hole cleaning & wellbore limits", "%", "Per section", "pack-off indicator level"),
-    _cfg("torque_change_max_pct", "Torque change limit while rotating", "Hole cleaning & wellbore limits", "%", "Per section", "pack-off / torque indicator level"),
+    _cfg("stand_length_m", "Stand length", f"{RS} › Rig ratings", "m", "Once per rig / pipe class", "trip stand detection, stand counts", default_ok=False),
+    _cfg("connection_target_min", "Approved connection target (if no benchmark record)", f"{TL} › Approved targets", "min", "When approved", "ILT, connection efficiency"),
+    _cfg("trip_rate_target_mph", "Approved trip rate target (if no benchmark record)", f"{TL} › Approved targets", "m/hr", "When approved", "trip ILT, trip efficiency"),
+    _cfg("ff_open", "Open-hole friction factor", f"{TL} › Current section", "—", "Per section; after calibration against measured hook loads", "T&D model", "0.05–0.6"),
+    _cfg("ff_cased", "Cased-hole friction factor", f"{TL} › Current section", "—", "Per section", "T&D model (cased part)", "0.05–0.6"),
+    _cfg("torque_limit_knm", "Approved torque limit", f"{RS} › Rig ratings", "kNm", "When approved / per string", "torque utilisation, constraints"),
+    _cfg("trip_speed_limit_mps", "String speed limit (surge/swab)", f"{RS} › Rig ratings", "m/s", "Per section", "String Speed over-limit, trip checks"),
+    _cfg("hookload_limit_t", "Approved hook-load limit", f"{RS} › Rig ratings", "t", "When approved", "Predictive constraints"),
+    _cfg("spp_limit_psi", "Approved SPP limit", f"{RS} › Rig ratings", "psi", "When approved", "Predictive constraints"),
+    _cfg("cuttings_ds_in", "Cuttings size", f"{TL} › Hole cleaning", "in", "Per section (or from PSD record)", "slip velocity, cuttings concentration"),
+    _cfg("cuttings_sg", "Cuttings density", f"{TL} › Hole cleaning", "sg", "Per section", "slip velocity, cuttings concentration"),
+    _cfg("av_min_mps", "Minimum annular velocity (approved)", f"{TL} › Hole cleaning", "m/s", "Per section", "hole-cleaning status"),
+    _cfg("cuttings_max_pct", "Maximum cuttings concentration (approved)", f"{TL} › Hole cleaning", "%", "Per section", "hole-cleaning status"),
+    _cfg("overbalance_min_sg", "Minimum overbalance (approved)", f"{TL} › Mud window & wellbore limits", "sg", "Per section", "well-balance status"),
+    _cfg("frac_margin_min_sg", "Minimum ECD-to-FG margin (approved)", f"{TL} › Mud window & wellbore limits", "sg", "Per section", "well-balance status, ECD constraint"),
+    _cfg("drag_max_t", "Maximum drag (approved)", f"{TL} › Mud window & wellbore limits", "t", "Per section", "drag indicator level"),
+    _cfg("spp_change_max_pct", "SPP change limit at steady flow", f"{TL} › Mud window & wellbore limits", "%", "Per section", "pack-off indicator level"),
+    _cfg("torque_change_max_pct", "Torque change limit while rotating", f"{TL} › Mud window & wellbore limits", "%", "Per section", "pack-off / torque indicator level"),
     {"id": "cfg:flow_out_cal", "label": "Return-flow paddle calibration (paddle % → gpm) + certificate", "type": "config", "source": "config `flow_out_cal`, `flow_out_cal_ref`",
-     "unit": "%, gpm", "where": f"{TH} › Wellbore: return-flow paddle calibration", "when": "After each paddle calibration",
+     "unit": "%, gpm", "where": f"{RS} › Return-flow paddle calibration", "when": "After each paddle calibration",
      "validation": "≥ 2 increasing pairs", "effective": "Configuration revision", "check": ("cfg", "flow_out_cal", False), "used_by": "flow-in vs return-flow balance"},
-    _cfg("flow_balance_tol_pct", "Flow-balance tolerance (approved)", "Wellbore: flow balance", "%", "Once", "flow-balance indicator level"),
+    _cfg("flow_balance_tol_pct", "Flow-balance tolerance (approved)", f"{DR} › Flow balance & flowback", "%", "Once", "flow-balance indicator level"),
     {"id": "cfg:section_targets", "label": "Section targets (per hole size)", "type": "config", "source": "config `section_targets`", "unit": "m/s, %, sg",
-     "where": f"{TH} › Wellbore: section targets", "when": "Per section when approved", "validation": "hole size key + values", "effective": "Configuration revision",
+     "where": f"{TL} › Section targets", "when": "Per section when approved", "validation": "hole size key + values", "effective": "Configuration revision",
      "check": ("cfg", "section_targets", False), "used_by": "per-section override of hole-cleaning / balance limits"},
     {"id": "cfg:risk_matrix", "label": "Wellbore risk matrix method", "type": "config", "source": "config `risk_matrix`", "unit": "score bands, consequence per risk",
-     "where": f"{TH} › Wellbore: risk matrix method", "when": "Once (approved method)", "validation": "3 increasing bands; consequence per risk; reference",
+     "where": f"{DR} › Risk matrix method", "when": "Once (approved method)", "validation": "3 increasing bands; consequence per risk; reference",
      "effective": "Configuration revision", "check": ("cfg", "risk_matrix", False), "used_by": "Wellbore Risk matrix placement"},
     {"id": "cfg:dysf", "label": "Drilling-dysfunction thresholds (stick-slip, torque oscillation, surge, flow instability)", "type": "config",
-     "source": "config `ssi_*`, `tqosc_*`, `surge_*`, `flowinst_*`", "unit": "—, %", "where": f"{TH} › Drilling dysfunction: approved thresholds",
+     "source": "config `ssi_*`, `tqosc_*`, `surge_*`, `flowinst_*`", "unit": "—, %", "where": f"{TL} › Drilling dysfunction limits",
      "when": "Once (approved)", "validation": "watch < alert", "effective": "Configuration revision", "check": ("cfg_any", ["ssi_watch", "tqosc_watch", "surge_watch", "flowinst_watch"]),
      "used_by": "dysfunction event levels"},
-    _cfg("doc_min_mmrev", "Approved depth-of-cut window (min)", "Drilling dysfunction: processing", "mm/rev", "Per bit run", "DOC status"),
+    _cfg("doc_min_mmrev", "Approved depth-of-cut window (min)", f"{TL} › Drilling dysfunction limits", "mm/rev", "Per bit run", "DOC status"),
     {"id": "cfg:trip_pipe_fill", "label": "Pipe-fill assumption for trip sheets", "type": "config", "source": "config `trip_pipe_fill`", "unit": "open | closed",
-     "where": f"{TH} › Trip sheet & pump-stop flowback › Pipe-fill assumption", "when": "Per trip type / float use", "validation": "open or closed",
+     "where": f"{TL} › Mud volume & trip sheet › Pipe-fill assumption", "when": "Per trip type / float use", "validation": "open or closed",
      "effective": "Configuration revision", "check": ("cfg", "trip_pipe_fill", False), "used_by": "trip-sheet expected displacement and deviation"},
-    _cfg("trip_dev_watch_m3", "Trip-sheet deviation watch volume", "Trip sheet & pump-stop flowback", "m³", "Once (approved)", "trip-sheet indicator"),
-    _cfg("trip_dev_alert_m3", "Trip-sheet deviation alert volume", "Trip sheet & pump-stop flowback", "m³", "Once (approved)", "trip-sheet indicator"),
-    _cfg("volume_change_m3", "Volume-change indicator threshold", "Mud volume", "m³", "Once (approved)", "gain/loss volume indicator", default_ok=False),
-    _cfg("cost_per_day", "Spread cost per day (scenario only)", "Predictive: limits & cost inputs", "currency/day", "When known", "Predictive cost scenario"),
+    _cfg("trip_dev_watch_m3", "Trip-sheet deviation watch volume", f"{TL} › Mud volume & trip sheet", "m³", "Once (approved)", "trip-sheet indicator"),
+    _cfg("trip_dev_alert_m3", "Trip-sheet deviation alert volume", f"{TL} › Mud volume & trip sheet", "m³", "Once (approved)", "trip-sheet indicator"),
+    _cfg("volume_change_m3", "Volume-change indicator threshold", f"{TL} › Mud volume & trip sheet", "m³", "Once (approved)", "gain/loss volume indicator", default_ok=False),
+    _cfg("cost_per_day", "Spread cost per day (scenario only)", f"{TL} › Cost inputs", "currency/day", "When known", "Predictive cost scenario"),
 ]
 
 CALCULATED: List[Dict[str, Any]] = [

@@ -311,7 +311,7 @@ export function WellboreRiskWb() {
     const events = (data?.events || []).filter(e => /Surface volume|Depth reset|Data gap|Connection/.test(e.type));
     const checks = ind.filter(i => ['Watch', 'Alert'].includes(i.level));
     return <>
-        <div className="ra-note ra-banner-note">Indicator levels compare measured or calculated values with the <b>approved limits</b> in Configure › Thresholds. They are not probabilities or forecasts; surface indicators are not kick or loss diagnoses.</div>
+        <div className="ra-note ra-banner-note">Indicator levels compare measured or calculated values with the <b>approved limits</b> in Configure › Targets &amp; limits. They are not probabilities or forecasts; surface indicators are not kick or loss diagnoses.</div>
         <div className="ra-statrow ra-statrow-5">
             {['Losses', 'Influx', 'Pack-off', 'Stuck pipe', 'Hole cleaning'].map(g => {
                 const mine = ind.filter(i => i.relates_to.includes(g));

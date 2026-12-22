@@ -12,7 +12,7 @@ const read = (row, ...keys) => {
     return null;
 };
 const input = value => value != null && String(value).trim() !== '' && Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : null;
-const fmt = value => Number.isFinite(value) ? value.toLocaleString('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '—';
+const fmt = value => Number.isFinite(value) ? value.toLocaleString('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '--';
 const stamp = value => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const chartTooltip = { backgroundColor: '#17263a', borderColor: '#496886', color: '#f1f6ff' };
 const axis = { stroke: '#9fb4cc', tick: { fontSize: 11 } };
@@ -86,7 +86,7 @@ export default function FishingDashboard({ live, history, ranges, range, onRange
             </div>}>
                 {points.length ? <div className="fish-plot"><ResponsiveContainer><LineChart data={recorded}>
                     <CartesianGrid stroke="#304861"/><XAxis {...axis} dataKey="time" tickFormatter={stamp} minTickGap={28}/>
-                    <YAxis {...axis} width={44} unit=" t"/><Tooltip contentStyle={chartTooltip} labelFormatter={t=>new Date(t).toLocaleString()} formatter={v=>`${fmt(v)} t`}/>
+                    <YAxis {...axis} width={48} label={{ value: 't', position: 'insideTopLeft', fill: '#9fb4cc', fontSize: 11 }}/><Tooltip contentStyle={chartTooltip} labelFormatter={t=>new Date(t).toLocaleString()} formatter={v=>`${fmt(v)} t`}/>
                     <Line type="linear" dataKey="hook" name="Hook load" stroke="#32daf3" strokeWidth={2} dot={points.length < 2} connectNulls={false} isAnimationActive={false}/>
                     {recorded.length > 2 && <Brush dataKey="time" tickFormatter={stamp} height={20} stroke="#76a6cb" fill="#162638"/>}
                 </LineChart></ResponsiveContainer></div> : <p className="fish-empty">No hook-load history for this period</p>}
@@ -97,9 +97,9 @@ export default function FishingDashboard({ live, history, ranges, range, onRange
         </div>
         <div className="fish-grid fish-bottom">
             <Panel name="Hook Load vs Tool Depth" icon={Activity}>{scatter.length ? <div className="fish-plot"><ResponsiveContainer><ScatterChart>
-                <CartesianGrid stroke="#304861"/><XAxis {...axis} dataKey="depth" name="Tool depth" type="number" domain={['dataMin','dataMax']} unit=" m"/>
-                <YAxis {...axis} dataKey="hook" name="Hook load" type="number" domain={['dataMin','dataMax']} unit=" t" width={48}/>
-                <Tooltip contentStyle={chartTooltip}/><Scatter data={scatter} fill="#32daf3" isAnimationActive={false}/>
+                <CartesianGrid stroke="#304861"/><XAxis {...axis} dataKey="depth" name="Tool depth" type="number" domain={['auto','auto']} tickFormatter={v=>Math.round(v).toLocaleString('en-IN')} tickCount={6} height={34} label={{ value: 'Tool depth (m)', position: 'insideBottom', offset: 2, fill: '#9fb4cc', fontSize: 11 }}/>
+                <YAxis {...axis} dataKey="hook" name="Hook load" type="number" domain={['auto','auto']} tickFormatter={v=>Math.round(v)} width={48} label={{ value: 'Hook load (t)', angle: -90, position: 'insideLeft', fill: '#9fb4cc', fontSize: 11, style: { textAnchor: 'middle' } }}/>
+                <Tooltip contentStyle={chartTooltip} formatter={v=>fmt(v)}/><Scatter data={scatter} fill="#32daf3" isAnimationActive={false}/>
             </ScatterChart></ResponsiveContainer></div> : <p className="fish-empty">No paired hook-load and tool-depth samples</p>}</Panel>
             <Panel name="Fishing Activity Timeline" icon={Waves}><div className="fish-unknown">Unknown</div><p className="fish-note">No validated fishing activity history for this period.</p></Panel>
             <Panel name="Pump & Rotary" icon={Gauge}><div className="fish-pump">{pump.map(([label,value,unit])=><div key={label}>{label}<strong>{fmt(value)} <small>{unit}</small></strong></div>)}</div></Panel>

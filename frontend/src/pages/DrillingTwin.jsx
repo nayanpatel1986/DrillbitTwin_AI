@@ -2,12 +2,18 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { AreaChart, Area, LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, BarChart, Bar, Cell, PieChart, Pie, Legend, LabelList } from 'recharts';
 import { Flame, AlertTriangle, Zap, Target, X, RefreshCw, ChevronRight, Activity, Settings, ArrowDownCircle, MapPin } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { getRigData, peekRigData, writeModbusCoil, writeModbusFloat, getPreference, setPreference } from '../api';
+import { getRigData, peekRigData, getPreference, setPreference } from '../api';
 import RadialGauge from '../components/RadialGauge';
+import { BopTiles, PowerPackTiles, PumpTile } from '../components/rigTiles';
 import { availableTelemetry, formatReading, slipsState, withHistoryGaps } from '../telemetry';
 import { ResponsiveGridLayout } from 'react-grid-layout';
 import SinglePointModal from '../components/SinglePointModal';
+import TwinstopSettingsModal from '../components/TwinstopSettingsModal';
+import { useRigHooter } from '../plcWrite';
+import { playAlarmTone } from '../alarmTone';
 import ParameterSettingsModal, { getAlarmColorClass } from '../components/ParameterSettingsModal';
+import { AlarmTag } from '../components/StatusDisplay';
+import { alarmLevel } from '../display';
 import NumericKeypad from '../components/NumericKeypad';
 import { convertUnitValue, DisplayUnitMenu, getUnitFamily, readDisplayUnitPreferences, saveDisplayUnitPreference } from '../components/displayUnits';
 import { canAccessCalibration, getStoredRole, isViewer } from '../auth';
@@ -214,12 +220,9 @@ export default function DrillingTwin() {
     const canEditLayout = false;
     const { ref: containerRef, width: containerWidth, height: containerHeight } = useActualContainerDimensions();
     const calculatedRowHeight = useMemo(() => {
-        if (role === 'admin') return 78;
-        const rows = 8;
-        const totalMarginGaps = 7 * 4;
-        const calculated = (containerHeight - totalMarginGaps) / rows;
-        return Math.max(50, Math.floor(calculated));
-    }, [containerHeight, role]);
+        // 8 rows, 7 gaps of 4 px and 18 px of padding fill the screen; small screens keep a readable height and scroll.
+        return Math.max(76, Math.floor((containerHeight - 7 * 4 - 18) / 8));
+    }, [containerHeight]);
     
     // Initial default widget configuration - perfectly matching the requested layout proportions
     const defaultWidgets = [
@@ -240,7 +243,7 @@ export default function DrillingTwin() {
         { id: 'keyParams', i: 'keyParams', type: 'StatusGrid', title: 'KEY PARAMETERS', x: 8, y: 4, w: 4, h: 2, minW: 2, minH: 2, 
           params: [
               { label: 'ROT.RPM', key: 'RPM', color: 'cyan', icon: 'Activity', unit: '' },
-              { label: 'ROT.TORQUE', key: 'Torque', color: 'amber', icon: 'Settings', unit: 'A' },
+              { label: 'ROT.TORQUE', key: 'Torque', color: 'amber', icon: 'Settings', unitKey: 'Torque_UNIT', unit: '' },
               { label: 'Air Pressure', key: 'rap', color: 'cyan', icon: 'Zap', unit: 'psi' },
               { label: 'TLP TORQUE', key: 'Pipe Torque', color: 'amber', icon: 'Settings', unit: 'ft-lbf', defaultMax: 5000 },
               { label: 'BLOCK HEIGHT', key: 'BlockPosition', fallbackKey: 'BLOCK_HEIGHT', color: 'cyan', unit: 'm', defaultMax: 50 },
@@ -359,19 +362,6 @@ export default function DrillingTwin() {
     const pump1Status = spm1 > 0 ? "ON" : "OFF";
     const pump2Status = spm2 > 0 ? "ON" : "OFF";
 
-    // Power Pack Engines Status
-    const powerPacks = [1, 2, 3, 4].map(id => {
-        const rawRpm = data[`PP${id}_RPM`] ?? null;
-        const rpm = rawRpm == null ? null : Math.floor(rawRpm);
-        return {
-            id,
-            name: `Eng ${id}`,
-            rpm,
-            isOn: rpm > 500,
-        };
-    });
-
-    const activeEngines = powerPacks.filter(p => p.isOn).length;
 
     // ── Live Alarm Scanner ───────────────────────────────────────────────────────
     // Scans all stored alarm configs and checks current data values.
@@ -435,15 +425,8 @@ export default function DrillingTwin() {
             } 
         })();
         if (!cfg) return acc;
-        let severity = null;
-        if (value >= cfg.highHigh && !['rap'].includes(paramKey))    severity = 'HH';
-        else if (value >= cfg.high && !['rap'].includes(paramKey))   severity = 'H';
-        // LOW-side alarms: skip when value is exactly 0 — this means the sensor
-        // is offline / no signal received. A genuine 0 reading is indistinguishable
-        // from "no data" at this layer, so we suppress to avoid false alarms.
-        // Also bypass low alarms for gas, WOH, HookLoad, and WOB monitoring parameters.
-        else if (value !== 0 && value <= cfg.lowLow && !['LELGasSS', 'LELGasBN', 'H2SGasSS', 'H2SGasBN', 'WOB'].includes(paramKey)) severity = 'LL';
-        else if (value !== 0 && value <= cfg.low && !['LELGasSS', 'LELGasBN', 'H2SGasSS', 'H2SGasBN', 'WOB'].includes(paramKey))    severity = 'L';
+        // An exact 0 raises no low alarm: it cannot be told apart from an offline sensor here (see alarmLevel).
+        const severity = alarmLevel(value, cfg, paramKey);
         if (severity) acc.push({ paramKey, label, value, severity });
         return acc;
     }, []);
@@ -456,36 +439,6 @@ export default function DrillingTwin() {
 
     // ── Alarm Audio Engine (Web Audio API — no external files needed) ──────────
     const alarmAudioRef = useRef(null);   // holds the repeating interval ID
-
-    const playAlarmTone = (isCritical) => {
-        try {
-            const ctx = new (window.AudioContext || window.webkitAudioContext)();
-            const beep = (startTime, freq, duration) => {
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                osc.type = 'square';
-                osc.frequency.setValueAtTime(freq, startTime);
-                gain.gain.setValueAtTime(0.18, startTime);
-                gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
-                osc.start(startTime);
-                osc.stop(startTime + duration);
-            };
-
-            const now = ctx.currentTime;
-            if (isCritical) {
-                // Two short urgent beeps — HH / LL
-                beep(now,        1200, 0.12);
-                beep(now + 0.18, 1200, 0.12);
-            } else {
-                // Single soft beep — H / L
-                beep(now, 800, 0.18);
-            }
-        } catch (e) {
-            // AudioContext blocked or unavailable — silently skip
-        }
-    };
 
     useEffect(() => {
         // Clear any previous alarm interval
@@ -508,32 +461,7 @@ export default function DrillingTwin() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [activeAlarms.length, alarmsAck]);
 
-    // ── Physical Hardware Hooter Synchronization ──────────────────────────
-    const physicalHooterStateRef = useRef(false);
-
-    useEffect(() => {
-        const isAlarmActive = activeAlarms.length > 0 && !alarmsAck;
-        
-        // Only send update if the state has changed locally
-        if (isAlarmActive !== physicalHooterStateRef.current) {
-            const syncHooter = async () => {
-                try {
-                    const response = await fetch('/api/modbus/twinstop/hooter-sync', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ active: isAlarmActive })
-                    });
-                    const result = await response.json();
-                    if (result.status === 'ok') {
-                        physicalHooterStateRef.current = isAlarmActive;
-                    }
-                } catch (error) {
-                    console.error('Failed to sync physical hooter:', error);
-                }
-            };
-            syncHooter();
-        }
-    }, [activeAlarms.length, alarmsAck]);
+    const hooterProblem = useRigHooter(activeAlarms.length > 0 && !alarmsAck);
 
     // Helper to render widget content based on type
     const renderWidgetContent = (w) => {
@@ -553,10 +481,7 @@ export default function DrillingTwin() {
                         {/* Demo Mode Button Removed */}
                         {wohAlarm && (
                             <div className="absolute top-1.5 inset-x-0 z-30 flex flex-col items-center pointer-events-none px-2">
-                                <div className={`${wohAlarm.severity === 'HH' ? 'bg-red-600 border border-red-500 text-white' : 'bg-amber-500 border border-amber-400 text-black'} font-black text-[8px] px-2.5 py-0.5 rounded shadow tracking-wider animate-pulse flex items-center gap-1`}>
-                                    <span className={`w-1.5 h-1.5 rounded-full ${wohAlarm.severity === 'HH' ? 'bg-white' : 'bg-black'} animate-ping`} />
-                                    HOOK LOAD {wohAlarm.severity === 'HH' ? 'HIGH HIGH ALARM' : 'HIGH ALARM'}
-                                </div>
+                                <AlarmTag critical={wohAlarm.severity === 'HH'} size="sm">HOOK LOAD {wohAlarm.severity === 'HH' ? 'HIGH HIGH ALARM' : 'HIGH ALARM'}</AlarmTag>
                             </div>
                         )}
                         <RadialGauge 
@@ -585,48 +510,32 @@ export default function DrillingTwin() {
                 ];
                 return (
                     <div className="flex flex-col h-full gap-1 p-1">
-                        <div className="flex-1 w-full flex items-end justify-around px-2 mb-1 pt-1 relative overflow-hidden">
-                            {mudVolumes.map((tank, i) => {
+                        <div className="rt-tanks">
+                            {mudVolumes.map(tank => {
                                 const tankCfg = JSON.parse(localStorage.getItem(`alarm_config_${tank.key}`) || '{}');
                                 const tankUnit = selectedUnit(tank.key, tank.unit);
                                 const tankValue = valueInUnit(tank.key, tank.value, tank.unit);
                                 const tankMax = valueInUnit(tank.key, tankCfg.scaleMax || tank.defaultMax, tank.unit);
+                                const level = tankValue == null ? null : Math.max(0, Math.min(100, (tankValue / tankMax) * 100));
                                 return (
-                                <div key={i}
-                                     className={`flex flex-col items-center gap-1.5 h-full justify-end w-1/4 z-10 group ${canConfigure ? 'cursor-pointer' : 'cursor-default'}`}
+                                <div key={tank.key} className={`rt-tank ${canConfigure ? 'cursor-pointer' : ''}`} title={`${tank.name}: drawn on a scale of 0 to ${formatReading(tankMax, 0)} ${tankUnit}`}
                                      onClick={canConfigure ? () => setActiveConfigParam({ paramKey: tank.key, label: tank.name, unit: tank.unit, defaultMax: tank.defaultMax }) : undefined}>
                                     {activeUnitMenu === tank.key && <DisplayUnitMenu sourceUnit={tank.unit} value={tankUnit} onChange={unit => updateDisplayUnit(tank.key, unit)} onClose={() => setActiveUnitMenu(null)} />}
-                                    <div className="w-full flex justify-center items-end" style={{ height: '85%' }}>
-                                        <div 
-                                            className="w-10 sm:w-12 rounded-t-xl transition-all duration-1000 relative group-hover:scale-110 shadow-[0_0_20px_rgba(0,0,0,0.5)] overflow-hidden" 
-                                            style={{ 
-                                                height: `${Math.max(5, Math.min(100, (tankValue / tankMax) * 100))}%`, 
-                                                background: `linear-gradient(to top, ${tank.fill}, ${tank.fill}cc)`,
-                                                border: `1px solid ${tank.fill}44`,
-                                                boxShadow: `0 0 30px ${tank.fill}22, inset 0 0 10px white/10`
-                                            }}
-                                        >
-                                            <div className="absolute inset-y-0 left-0.5 w-1.5 bg-white/20 blur-[1px] rounded-full" />
-                                            <div className="absolute top-0 inset-x-0 h-1 bg-white/40 blur-[0.5px]" />
-                                        </div>
-                                    </div>
-                                    <div className="text-center">
-                                        <div className={`flex items-baseline justify-center gap-0.5 ${getAlarmColorClass(tank.value, tank.key)}`} style={{ color: getAlarmColorClass(tank.value, tank.key) === 'text-white' ? tank.fill : undefined }}>
-                                            <span className="text-xl font-black font-sans tabular-nums leading-none">{formatReading(tankValue, 1)}</span>
-                                            <button type="button" onClick={event => { event.stopPropagation(); if (getUnitFamily(tank.unit).length > 1) setActiveUnitMenu(tank.key); }} className={`text-[8px] font-bold uppercase ${getUnitFamily(tank.unit).length > 1 ? 'cursor-pointer text-cyan-300' : 'cursor-default opacity-60'}`}>{tankUnit}</button>
-                                        </div>
-                                        <span className="block text-[9px] text-gray-500 font-black tracking-widest uppercase mt-0.5">{tank.name}</span>
-                                    </div>
+                                    <small>{formatReading(tankMax, 0)} {tankUnit} scale</small>
+                                    <div className={`rt-vessel ${level == null ? 'is-none' : ''}`}>{level != null && <i style={{ height: `${level}%` }} />}</div>
+                                    <div className={`rt-tank-read ${getAlarmColorClass(tank.value, tank.key, 'text-white')}`}><strong>{formatReading(tankValue, 1)}</strong>
+                                        <button type="button" onClick={event => { event.stopPropagation(); if (getUnitFamily(tank.unit).length > 1) setActiveUnitMenu(tank.key); }}>{tankUnit}</button></div>
+                                    <small>{tank.name}</small>
                                 </div>
                                 );
                             })}
                         </div>
                         <div className="flex w-full pt-2 pb-1.5 border-t border-white/5 bg-black/20 rounded-xl overflow-x-auto custom-scrollbar">
                              {[
-                                 { key: 'TotalVolume',    label: 'TOTAL VOL.', val: data.TotalVolume ?? null, unit: 'm³', color: 'text-blue-400',     defaultMax: 800 },
-                                 { key: 'FlowRate',       label: 'FLOW IN',   val: data.FlowRate ?? null, unit: 'gpm', color: 'text-sky-400',     defaultMax: 1200 },
-                                 { key: 'FlowOutPercent', label: 'FLOW OUT',  val: data.FlowOutPercent ?? null, unit: '%',   color: 'text-emerald-400', defaultMax: 100 },
-                                 { key: 'GainLoss',       label: 'GAIN/LOSS', val: data.GainLoss ?? null, unit: 'bbl', color: 'text-amber-400',   defaultMax: 50 }
+                                 { key: 'TotalVolume',    label: 'TOTAL VOL.', val: data.TotalVolume ?? null, unit: 'm³', color: 'text-white', defaultMax: 800 },
+                                 { key: 'FlowRate',       label: 'FLOW IN',   val: data.FlowRate ?? null, unit: 'gpm', color: 'text-white', defaultMax: 1200 },
+                                 { key: 'FlowOutPercent', label: 'FLOW OUT',  val: data.FlowOutPercent ?? null, unit: '%',   color: 'text-white', defaultMax: 100 },
+                                 { key: 'GainLoss',       label: 'GAIN/LOSS', val: data.GainLoss ?? null, unit: data.GainLoss_UNIT || '', color: 'text-white', defaultMax: 50 }
                              ].map((s, i) => {
                                  const unit = selectedUnit(s.key, s.unit);
                                  const displayValue = valueInUnit(s.key, s.val, s.unit);
@@ -657,15 +566,7 @@ export default function DrillingTwin() {
                                     const cleanLabel = alarm.paramKey === 'LELGasSS' ? 'LEL SS' : 'LEL BN';
                                     const isHighHigh = alarm.severity === 'HH';
                                     const alarmText = `${cleanLabel} ${isHighHigh ? 'HIGH HIGH ALARM' : 'HIGH ALARM'}`;
-                                    const bgColor = isHighHigh ? 'bg-red-600 border border-red-500 text-white' : 'bg-amber-500 border border-amber-400 text-black';
-                                    const dotColor = isHighHigh ? 'bg-white' : 'bg-black';
-
-                                    return (
-                                        <div key={idx} className={`${bgColor} font-black text-[8px] px-2.5 py-0.5 rounded shadow tracking-wider animate-pulse flex items-center gap-1`}>
-                                            <span className={`w-1.5 h-1.5 rounded-full ${dotColor} animate-ping`} />
-                                            {alarmText}
-                                        </div>
-                                    );
+                                    return <AlarmTag key={idx} critical={isHighHigh} size="sm">{alarmText}</AlarmTag>;
                                 })}
                             </div>
                         )}
@@ -677,26 +578,19 @@ export default function DrillingTwin() {
                                     const cleanLabel = alarm.paramKey === 'H2SGasSS' ? 'H2S SS' : 'H2S BN';
                                     const isHighHigh = alarm.severity === 'HH';
                                     const alarmText = `${cleanLabel} ${isHighHigh ? 'HIGH HIGH ALARM' : 'HIGH ALARM'}`;
-                                    const bgColor = isHighHigh ? 'bg-red-600 border border-red-500 text-white' : 'bg-amber-500 border border-amber-400 text-black';
-                                    const dotColor = isHighHigh ? 'bg-white' : 'bg-black';
-
-                                    return (
-                                        <div key={idx} className={`${bgColor} font-black text-[8px] px-2.5 py-0.5 rounded shadow tracking-wider animate-pulse flex items-center gap-1`}>
-                                            <span className={`w-1.5 h-1.5 rounded-full ${dotColor} animate-ping`} />
-                                            {alarmText}
-                                        </div>
-                                    );
+                                    return <AlarmTag key={idx} critical={isHighHigh} size="sm">{alarmText}</AlarmTag>;
                                 })}
                             </div>
                         )}
 
                         <div className={`grid ${gridClass} gap-1 h-full pb-0.5 px-0.5`}>
-                            {(w.params || []).map((p, idx) => {
+                            {(w.params || []).map((item, idx) => {
+                                const p = item.unitKey && data[item.unitKey] ? { ...item, unit: data[item.unitKey] } : item;
                                 let val = typeof data[p.key] === 'number' ? data[p.key] : null;
                                 if (val == null && p.fallbackKey && typeof data[p.fallbackKey] === 'number') {
                                     val = data[p.fallbackKey];
                                 }
-                                const colorClass = p.color === 'emerald' ? 'text-emerald-400' : p.color === 'amber' ? 'text-amber-500' : 'text-cyan-400';
+                                const colorClass = 'text-white';   // colour is reserved for configured alarms
                                 const alarmClass = getAlarmColorClass(val, p.key, colorClass);
                                 const paramLabel = p.label;
                                 const paramUnit  = p.unit;
@@ -739,6 +633,7 @@ export default function DrillingTwin() {
                 if (w.id === 'twinstop') {
                     const rawHeight = data.BlockPosition || data.BLOCK_POS || data.BLOCK_HEIGHT || 0;
                     const bh = data.BlockPosition || data.BLOCK_HEIGHT || 0;
+                    const hasBlockHeight = [data.BlockPosition, data.BLOCK_POS, data.BLOCK_HEIGHT].some(v => typeof v === 'number' && Number.isFinite(v));
                     const hasValidBh = Number.isFinite(bh) && bh > 0;
                     const crownLimit = data.Crownomatic || 0;
                     const floorLimit = data.Flooromatic || 0;
@@ -762,9 +657,9 @@ export default function DrillingTwin() {
                     const toneClass = isSlipIn
                         ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-400'
                         : isSlipOut
-                            ? 'border-amber-500/25 bg-amber-500/10 text-amber-400'
+                            ? 'border-sky-500/25 bg-sky-500/10 text-sky-400'
                             : 'border-white/10 bg-white/5 text-gray-400';
-                    const dotClass = isSlipIn ? 'bg-emerald-400' : isSlipOut ? 'bg-amber-400' : 'bg-gray-500';
+                    const dotClass = isSlipIn ? 'bg-emerald-400' : isSlipOut ? 'bg-sky-400' : 'bg-gray-500';
 
                     return (
                         <div 
@@ -780,44 +675,19 @@ export default function DrillingTwin() {
                                 <div className="absolute inset-0 z-30 flex flex-col justify-between items-center pointer-events-none py-10 px-4">
                                     {/* Top Crown Alarms */}
                                     <div className="flex flex-col items-center gap-1.5 w-full">
-                                        {isCrownSaverOn && (
-                                            <div className="bg-red-600/90 border border-red-500 text-white font-black text-[10px] px-3 py-1.5 rounded-lg shadow-lg tracking-widest animate-pulse flex items-center gap-1.5 backdrop-blur-sm whitespace-nowrap">
-                                                <span className="w-2 h-2 rounded-full bg-white animate-ping" />
-                                                CROWN SAVER ON
-                                            </div>
-                                        )}
-                                        {isCrownAlarm && (
-                                            <div className="bg-amber-500 border border-amber-400 text-black font-black text-[10px] px-3 py-1.5 rounded-lg shadow-lg tracking-widest animate-pulse flex items-center gap-1.5 backdrop-blur-sm whitespace-nowrap">
-                                                <span className="w-2 h-2 rounded-full bg-black animate-ping" />
-                                                CROWN ALARM
-                                            </div>
-                                        )}
+                                        {isCrownSaverOn && <AlarmTag critical>CROWN SAVER ON</AlarmTag>}
+                                        {isCrownAlarm && <AlarmTag>CROWN ALARM</AlarmTag>}
                                     </div>
 
                                     {/* Middle Air Pressure Alarms */}
                                     <div className="flex flex-col items-center gap-1.5 w-full">
-                                        {isAirPressureLow && (
-                                            <div className="bg-red-600/90 border border-red-500 text-white font-black text-[10px] px-3 py-1.5 rounded-lg shadow-lg tracking-widest animate-pulse flex items-center gap-1.5 backdrop-blur-sm whitespace-nowrap">
-                                                <span className="w-2 h-2 rounded-full bg-white animate-ping" />
-                                                AIR PRESSURE LOW
-                                            </div>
-                                        )}
+                                        {isAirPressureLow && <AlarmTag critical>AIR PRESSURE LOW</AlarmTag>}
                                     </div>
 
                                     {/* Bottom Floor Alarms */}
                                     <div className="flex flex-col items-center gap-1.5 w-full">
-                                        {isFloorSaverOn && (
-                                            <div className="bg-red-600/90 border border-red-500 text-white font-black text-[10px] px-3 py-1.5 rounded-lg shadow-lg tracking-widest animate-pulse flex items-center gap-1.5 backdrop-blur-sm whitespace-nowrap">
-                                                <span className="w-2 h-2 rounded-full bg-white animate-ping" />
-                                                FLOOR SAVER ON
-                                            </div>
-                                        )}
-                                        {isFloorAlarm && (
-                                            <div className="bg-amber-500 border border-amber-400 text-black font-black text-[10px] px-3 py-1.5 rounded-lg shadow-lg tracking-widest animate-pulse flex items-center gap-1.5 backdrop-blur-sm whitespace-nowrap">
-                                                <span className="w-2 h-2 rounded-full bg-black animate-ping" />
-                                                FLOOR ALARM
-                                            </div>
-                                        )}
+                                        {isFloorSaverOn && <AlarmTag critical>FLOOR SAVER ON</AlarmTag>}
+                                        {isFloorAlarm && <AlarmTag>FLOOR ALARM</AlarmTag>}
                                     </div>
                                 </div>
 
@@ -887,7 +757,7 @@ export default function DrillingTwin() {
                                     })}
 
                                     {/* Traveling Block (Moving) */}
-                                    <g style={{ transform: `translateY(${travelY}px)`, transition: 'transform 0.5s ease-out' }}>
+                                    {hasBlockHeight && <g style={{ transform: `translateY(${travelY}px)`, transition: 'transform 0.5s ease-out' }}>
                                         <line x1="85" y1="-10" x2="85" y2="10" stroke="#94a3b8" strokeWidth="1.5" />
                                         <line x1="115" y1="-10" x2="115" y2="10" stroke="#94a3b8" strokeWidth="1.5" />
                                         <rect x="75" y="0" width="50" height="25" rx="6" fill="#f59e0b" stroke="#92400e" strokeWidth="1.5" className="shadow-lg" />
@@ -903,7 +773,8 @@ export default function DrillingTwin() {
                                                 {formatReading(data.BlockPosition ?? data.BLOCK_POS ?? data.BLOCK_HEIGHT ?? null, 2)}m
                                             </text>
                                         </g>
-                                    </g>
+                                    </g>}
+                                    {!hasBlockHeight && <text x="100" y="165" textAnchor="middle" fill="#cbd5e1" fontSize="12" fontWeight="700">No block height</text>}
 
                                     {/* Drill Floor / Base Line */}
                                     <line x1="25" y1="280" x2="175" y2="280" stroke="#1e293b" strokeWidth="6" strokeLinecap="round" />
@@ -965,9 +836,9 @@ export default function DrillingTwin() {
                          {/* ROP */}
                          <div className="bg-slate-800/30 flex flex-col items-center justify-center rounded-xl border border-white/5 p-1 sm:p-2 hover:bg-white/5 transition-colors relative overflow-hidden">
                              {activeUnitMenu === 'ROP' && <DisplayUnitMenu sourceUnit="m/hr" value={selectedUnit('ROP', 'm/hr')} onChange={unit => updateDisplayUnit('ROP', unit)} onClose={() => setActiveUnitMenu(null)} />}
-                             <span className="text-[9px] sm:text-[10px] text-[#4ade80] opacity-80 font-black uppercase tracking-wider mb-1 text-center leading-tight">ROP</span>
+                             <span className="text-[9px] sm:text-[10px] text-slate-400 font-black uppercase tracking-wider mb-1 text-center leading-tight">ROP</span>
                              <div className="flex items-baseline gap-1">
-                                 <span className="text-xl sm:text-2xl font-black text-[#4ade80] font-sans tabular-nums leading-none drop-shadow-md">
+                                 <span className="text-xl sm:text-2xl font-black text-white font-sans tabular-nums leading-none drop-shadow-md">
                                      {formatReading(valueInUnit('ROP', data.ROP ?? null, 'm/hr'), 2)}
                                  </span>
                                  <button type="button" onClick={() => setActiveUnitMenu('ROP')} className="cursor-pointer text-[8px] sm:text-[10px] text-cyan-300 font-bold uppercase">{selectedUnit('ROP', 'm/hr')}</button>
@@ -990,60 +861,9 @@ export default function DrillingTwin() {
                     <div className="flex flex-col h-full px-1 gap-2">
                         {/* Pump Status Cards */}
                         <div className="flex gap-2">
-                                                {[
-                                 { id: 1, spm: spm1Val, spmKey: 'MP1_SPM' },
-                                 { id: 2, spm: spm2Val, spmKey: 'MP2_SPM' },
-                             ].map(({ id, spm, spmKey }) => {
-                                 const isOn = spm > 0;
-                                 
-                                 // Statically declared Tailwind classes so they are not purged/ignored during build time.
-                                 const cardBgBorder = isOn 
-                                     ? 'bg-emerald-500/10 border-emerald-500/30 shadow-[inset_0_0_12px_rgba(16,185,129,0.05)] shadow-emerald-500/5' 
-                                     : 'bg-red-500/10 border-red-500/30 shadow-[inset_0_0_12px_rgba(239,68,68,0.03)] shadow-red-500/5';
-                                     
-                                 const dotStyle = isOn 
-                                     ? 'bg-emerald-500 shadow-[0_0_10px_#10b981]' 
-                                     : 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]';
-                                     
-                                 const labelStyle = isOn 
-                                     ? 'text-white/60' 
-                                     : 'text-white/50';
-                                     
-                                 const statusStyle = isOn 
-                                     ? 'text-emerald-400 font-bold' 
-                                     : 'text-red-400 font-bold';
-                                     
-                                 const spmAlarm = getAlarmColorClass(spm, spmKey, isOn ? 'text-emerald-400' : 'text-gray-400/80');
-                                 
-                                 const unitStyle = isOn 
-                                     ? 'text-white/40' 
-                                     : 'text-gray-400';
-                                 
-                                 return (
-                                     <div key={id}
-                                          className={`flex-1 p-2.5 rounded-xl border flex items-center gap-3 transition-all duration-500 shadow-inner ${canConfigure ? 'cursor-pointer hover:brightness-110' : 'cursor-default'} ${cardBgBorder}`}
-                                          onClick={canConfigure ? () => setActiveConfigParam({ paramKey: spmKey, label: `PUMP ${id} SPM`, unit: 'spm', defaultMax: 120 }) : undefined}>
-                                         <div className="relative">
-                                             <div className={`w-2.5 h-2.5 rounded-full ${dotStyle}`}></div>
-                                             {isOn && <div className="absolute inset-0 w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping opacity-40" />}
-                                         </div>
-                                         <div className="flex flex-col">
-                                             <span className={`text-xs font-black uppercase tracking-widest ${labelStyle}`}>PUMP {id}</span>
-                                             <span className={`text-sm font-black uppercase ${statusStyle}`}>
-                                                 {spm == null ? 'UNKNOWN' : isOn ? 'Active' : 'OFF'}
-                                             </span>
-                                         </div>
-                                         <div className="ml-auto flex flex-col items-end">
-                                             <div className="flex items-baseline gap-1">
-                                                 <span className={`text-4xl font-sans tabular-nums font-black transition-all ${spmAlarm}`}>
-                                                     {formatReading(spm, 0)}
-                                                 </span>
-                                                 <span className={`text-[10px] font-black uppercase ${unitStyle}`}>spm</span>
-                                             </div>
-                                         </div>
-                                     </div>
-                                 );
-                             })}
+                                                {[[1, spm1Val, 'MP1_SPM'], [2, spm2Val, 'MP2_SPM']].map(([id, spm, spmKey]) => <PumpTile key={id} id={id} spm={spm}
+                                valueClass={getAlarmColorClass(spm, spmKey, '')}
+                                onClick={canConfigure ? () => setActiveConfigParam({ paramKey: spmKey, label: `PUMP ${id} SPM`, unit: 'spm', defaultMax: 120 }) : undefined} />)}
                          </div>
 
                         {/* STROKES 1 / STROKES 2 Row — from DAQ-10 PumpStrokes registers */}
@@ -1082,7 +902,7 @@ export default function DrillingTwin() {
                              className={`flex-1 bg-black/40 border border-white/5 rounded-2xl p-4 flex flex-col justify-center relative overflow-hidden group ${canConfigure ? 'cursor-pointer hover:border-white/10' : 'cursor-default'}`}
                              onClick={canConfigure ? () => setActiveConfigParam({ paramKey: 'STP_PRS', label: 'STANDPIPE PRESSURE', unit: 'psi', defaultMax: 5000 }) : undefined}>
                              {activeUnitMenu === 'STP_PRS' && <DisplayUnitMenu sourceUnit="psi" value={pressureDisplayUnit} onChange={unit => updateDisplayUnit('STP_PRS', unit)} onClose={() => setActiveUnitMenu(null)} />}
-                             {pressure > 3000 && <div className="absolute inset-x-0 bottom-0 h-1/2 bg-sky-500/5 animate-pulse" />}
+
                              <div className="flex justify-between items-end mb-4 relative z-10">
                                  <div className="flex flex-col">
                                      <span className="text-[10px] text-gray-400 font-black uppercase tracking-[0.2em] mb-2">Standpipe Pressure</span>
@@ -1094,13 +914,11 @@ export default function DrillingTwin() {
                                                  boxShadow: pressure > 0 ? '0 0 15px rgba(56,189,248,0.5)' : 'none'
                                              }}
                                          />
-                                         {pressure > 0 && <div className="absolute inset-0 bg-gradient-to-r from-white/0 via-white/10 to-white/0 animate-pulse" />}
+
                                      </div>
                                  </div>
                                  <div className="flex items-baseline gap-2">
-                                     <span className={`text-5xl font-sans tabular-nums font-black tracking-tighter transition-colors duration-500 ${
-                                         pressure > 4000 ? 'text-rose-500 drop-shadow-[0_0_10px_rgba(244,63,94,0.4)]' : 'text-sky-400 text-glow-blue'
-                                     }`}>
+                                     <span className={`text-5xl font-sans tabular-nums font-black tracking-tighter transition-colors duration-500 ${getAlarmColorClass(pressure, 'STP_PRS', 'text-white')}`}>
                                          {formatReading(pressureDisplayValue, 1)}
                                      </span>
                                      <button type="button" onClick={event => { event.stopPropagation(); setActiveUnitMenu('STP_PRS'); }} className="text-xs font-black text-cyan-300 uppercase tracking-widest">{pressureDisplayUnit}</button>
@@ -1115,74 +933,23 @@ export default function DrillingTwin() {
                                      } : undefined}
                                  >
                                      <span className="text-xs text-gray-400 font-black uppercase tracking-widest mb-1">Total Strokes</span>
-                                     <span className="text-3xl font-sans tabular-nums font-black text-emerald-400">{formatReading(data.TotalStrokes, 0)}</span>
+                                     <span className="text-3xl font-sans tabular-nums font-black text-white">{formatReading(data.TotalStrokes, 0)}</span>
                                  </div>
                                  <div className="flex flex-col items-center">
                                      <span className="text-xs text-gray-400 font-black uppercase tracking-widest mb-1">Total SPM</span>
-                                     <span className="text-3xl font-sans tabular-nums font-black text-emerald-400">{formatReading(totalSpmVal, 0)}</span>
+                                     <span className="text-3xl font-sans tabular-nums font-black text-white">{formatReading(totalSpmVal, 0)}</span>
                                  </div>
                              </div>
                         </div>
                     </div>
                 );
             case 'PowerGrid':
-                const engineColors = ['bg-[#38bdf8]', 'bg-[#4ade80]', 'bg-[#fbbf24]', 'bg-[#a78bfa]'];
-                return (
-                    <div className="grid grid-cols-2 grid-rows-2 gap-1.5 h-full p-1">
-                        {powerPacks.map((p, idx) => {
-                            const baseColor = engineColors[idx];
-                            const isRunning = p.rpm > 500;
-                            const statusOpacity = isRunning ? 'opacity-100' : 'opacity-60 grayscale-[40%] brightness-75';
-                            const textColor = 'text-slate-900';
-                            const labelColor = 'text-slate-900/60';
-                            
-                            return (
-                                <div 
-                                    key={p.id} 
-                                    className={`${baseColor} ${statusOpacity} ${textColor} rounded-xl flex flex-col items-center justify-center shadow-lg transition-all duration-1000 border border-white/10 cursor-pointer`}
-                                    onClick={() => navigate(`/engine/${p.id}`)}
-                                >
-                                    <span className={`${labelColor} text-[9px] font-black uppercase tracking-widest mb-0.5`}>{p.name.toUpperCase()}</span>
-                                    <div className="flex flex-col items-center justify-center">
-                                        <span className={`text-2xl leading-none font-black font-sans tabular-nums ${isRunning ? 'text-nov-accent' : 'text-red-500'}`}>
-                                            {isRunning ? 'ON' : 'OFF'}
-                                        </span>
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </div>
-                );
+                return <PowerPackTiles data={data} onOpen={id => navigate(`/engine/${id}`)} />;
             case 'BOPStatus':
-                const rams = [
-                    { label: 'PIPE', status: '???', color: 'bg-slate-700' },
-                    { label: 'BLIND', status: '???', color: 'bg-slate-700' },
-                    { label: 'ANNLR', status: '???', color: 'bg-slate-700' },
-                    { label: 'ANNULAR', val: 0, unit: 'PSI', color: 'text-cyan-400' },
-                    { label: 'ACCUM', val: 0, unit: 'PSI', color: 'text-cyan-400' },
-                    { label: 'MANIFOLD', val: 0, unit: 'PSI', color: 'text-cyan-400' }
-                ];
-
                 return (
-                    <div className="grid grid-cols-3 grid-rows-2 gap-2 h-full pb-1 px-1">
-                    {rams.map((r, i) => {
-                        const sourceUnit = r.unit?.toLowerCase();
-                        const unitKey = `BOP_${r.label}`;
-                        const displayUnit = sourceUnit ? selectedUnit(unitKey, sourceUnit) : '';
-                        const displayValue = sourceUnit ? valueInUnit(unitKey, r.val, sourceUnit) : r.val;
-                        return <div key={i} className="bg-white/[0.03] border border-white/5 rounded-xl p-1 flex flex-col items-center justify-center relative">
-                                {sourceUnit && activeUnitMenu === unitKey && <DisplayUnitMenu sourceUnit={sourceUnit} value={displayUnit} onChange={unit => updateDisplayUnit(unitKey, unit)} onClose={() => setActiveUnitMenu(null)} />}
-                                <span className="text-[9px] text-gray-500 font-black uppercase mb-0.5">{r.label}</span>
-                                {r.status ? (
-                                    <span className="text-lg leading-none font-black text-white/90">{r.status}</span>
-                                ) : (
-                                    <div className="flex items-baseline gap-1">
-                                        <span className={`text-xl leading-none font-black font-sans tabular-nums ${r.color}`}>{formatReading(displayValue, 1)}</span>
-                                        <button type="button" onClick={() => setActiveUnitMenu(unitKey)} className="text-[8px] text-cyan-300 font-black uppercase">{displayUnit}</button>
-                                    </div>
-                                )}
-                            </div>;
-                    })}
+                    <div className="relative h-full">
+                        {String(activeUnitMenu).startsWith('BOP_') && <DisplayUnitMenu sourceUnit="psi" value={selectedUnit(activeUnitMenu, 'psi')} onChange={unit => updateDisplayUnit(activeUnitMenu, unit)} onClose={() => setActiveUnitMenu(null)} />}
+                        <BopTiles data={data} unitFor={selectedUnit} valueFor={valueInUnit} onUnit={setActiveUnitMenu} />
                     </div>
                 );
             default:
@@ -1194,6 +961,7 @@ export default function DrillingTwin() {
         <div className="w-full flex-1 flex flex-col relative transition-colors duration-500 overflow-hidden min-h-0" style={{ backgroundColor: bgTheme }}>
 
             {/* ── LIVE ALARM BAR ─────────────────────────────────────────────── */}
+            {hooterProblem && <div role="alert" className="fixed left-1/2 top-3 z-[90] -translate-x-1/2 rounded-lg border border-amber-500/50 bg-amber-950 px-4 py-2 text-sm font-semibold text-amber-100 shadow-xl">{hooterProblem}</div>}
             {activeAlarms.length > 0 && !alarmsAck && (
                 <div className="relative overflow-hidden border-b border-red-500/40 bg-black/80 backdrop-blur-sm"
                      style={{ animation: 'none' }}>
@@ -1276,12 +1044,12 @@ export default function DrillingTwin() {
             <div ref={containerRef} className="flex-1 overflow-x-hidden overflow-y-auto px-2 pt-0 pb-2 custom-scrollbar">
                 <ResponsiveGridLayout
                     key="layout-locked"
-                    className="layout"
+                    className="layout rig-twin-grid"
                     width={containerWidth || 1200}
                     layouts={{ lg: gridLayoutItems, md: gridLayoutItems, sm: gridLayoutItems, xs: gridLayoutItems, xxs: gridLayoutItems }}
                     breakpoints={{ lg: 1200, md: 996, sm: 768, xs: 480, xxs: 0 }}
                     cols={{ lg: 12, md: 12, sm: 12, xs: 12, xxs: 12 }}
-                    rowHeight={78}
+                    rowHeight={calculatedRowHeight}
                     onLayoutChange={() => {}}
                     isDraggable={false}
                     isResizable={false}
@@ -1331,148 +1099,3 @@ export default function DrillingTwin() {
             )}        </div>
     );
 }
-
-const TwinstopSettingsModal = ({ isOpen, onClose, data }) => {
-    const [values, setValues] = useState({
-        crown: '',
-        floor: '',
-        offset: '',
-        air: ''
-    });
-    const [isUpdating, setIsUpdating] = useState(false);
-
-    const [keypadOpen, setKeypadOpen] = useState(false);
-    const [keypadField, setKeypadField] = useState('');
-    const [keypadLabel, setKeypadLabel] = useState('');
-
-    const fieldAddrMap = {
-        crown: 2308,
-        floor: 2306,
-        offset: 2312,
-        air: 2318
-    };
-
-    // Pre-populate values when modal opens or telemetry data changes
-    useEffect(() => {
-        if (isOpen) {
-            setValues({
-                crown: data.Crownomatic !== undefined && data.Crownomatic !== null ? data.Crownomatic.toString() : '',
-                floor: data.Flooromatic !== undefined && data.Flooromatic !== null ? data.Flooromatic.toString() : '',
-                offset: data.AlarmOffset !== undefined && data.AlarmOffset !== null ? data.AlarmOffset.toString() : '',
-                air: data.AirPressureSetPoint !== undefined && data.AirPressureSetPoint !== null ? data.AirPressureSetPoint.toString() : ''
-            });
-        }
-    }, [isOpen, data]);
-
-    if (!isOpen) return null;
-
-    const openKeypad = (field, label) => {
-        setKeypadField(field);
-        setKeypadLabel(label);
-        setKeypadOpen(true);
-    };
-
-    const handleKeypadAccept = async (value) => {
-        const valStr = value.toString();
-        setValues(prev => ({ ...prev, [keypadField]: valStr }));
-        setKeypadOpen(false);
-
-        const val = parseFloat(valStr);
-        if (isNaN(val)) return alert("Please enter a valid number");
-
-        const address = fieldAddrMap[keypadField];
-        setIsUpdating(true);
-        try {
-            await writeModbusFloat(34, address, val, null);
-        } catch (err) {
-            console.error(err);
-            alert(`Failed to update ${keypadField}: ${err.response?.data?.detail || err.message}`);
-        } finally {
-            setIsUpdating(false);
-        }
-    };
-
-    const handleUpdate = async (type, address) => {
-        const val = parseFloat(values[type]);
-        if (isNaN(val)) return alert("Please enter a valid number");
-
-        setIsUpdating(true);
-        try {
-            // Using device_id 34 for DAQ-10 PLC
-            await writeModbusFloat(34, address, val, null);
-            alert(`${type.toUpperCase()} updated successfully!`);
-        } catch (err) {
-            console.error(err);
-            alert(`Failed to update ${type}: ${err.response?.data?.detail || err.message}`);
-        } finally {
-            setIsUpdating(false);
-        }
-    };
-
-    return (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-300">
-            <div className="bg-nov-card border border-nov-border rounded-2xl w-full max-w-md overflow-hidden shadow-2xl relative">
-                <div className="p-4 border-b border-nov-border flex items-center justify-between bg-white/5">
-                    <div className="flex items-center gap-2">
-                        <Settings className="w-5 h-5 text-cyan-400" />
-                        <span className="text-sm font-black text-white uppercase tracking-widest">Twinstop Setpoints</span>
-                    </div>
-                    <button onClick={onClose} className="p-1 hover:bg-white/10 rounded-lg transition-colors">
-                        <X className="w-5 h-5 text-gray-400" />
-                    </button>
-                </div>
-                
-                <div className="p-6 space-y-6">
-                    {/* Demo Mode Toggle Removed */}
-                    {[
-                        { id: 'crown', label: 'Crownomatic', addr: 2308, field: 'Crownomatic', unit: 'm' },
-                        { id: 'floor', label: 'Flooromatic', addr: 2306, field: 'Flooromatic', unit: 'm' },
-                        { id: 'offset', label: 'Alarm Offset', addr: 2312, field: 'AlarmOffset', unit: 'm' },
-                        { id: 'air', label: 'Air Pressure Set Point', addr: 2318, field: 'AirPressureSetPoint', unit: 'psi' }
-                    ].map((item) => (
-                        <div key={item.id} className="space-y-2">
-                            <div className="flex justify-between items-center px-1">
-                                <span className="text-[10px] text-gray-500 font-black uppercase tracking-widest">{item.label}</span>
-                                <span className="text-xs text-cyan-400 font-bold">CURRENT: {formatReading(data[item.field], 2)}{item.unit}</span>
-                            </div>
-                            <div className="flex gap-2">
-                                <input 
-                                    type="text"
-                                    value={values[item.id]}
-                                    placeholder="Enter value"
-                                    readOnly
-                                    onClick={() => openKeypad(item.id, item.label)}
-                                    onFocus={(e) => e.target.blur()}
-                                    className="flex-1 bg-[#0f172a] border border-white/5 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-500/50 transition-colors cursor-pointer select-none font-mono"
-                                />
-                                <button 
-                                    onClick={() => handleUpdate(item.id, item.addr)}
-                                    disabled={isUpdating}
-                                    className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-[10px] font-black text-white uppercase tracking-wider rounded-lg transition-colors active:scale-95"
-                                >
-                                    Update
-                                </button>
-                            </div>
-                        </div>
-                    ))}
-                </div>
-                
-                <div className="p-4 bg-white/5 border-t border-white/5 text-center">
-                    <p className="text-[10px] text-gray-600 font-bold uppercase tracking-tight">Warning: Setpoints affect rig safety shutdown logic.</p>
-                </div>
-            </div>
-
-            <NumericKeypad
-                isOpen={keypadOpen}
-                title="TWINSTOP SETPOINTS"
-                fieldLabel={keypadLabel}
-                initialValue={values[keypadField] || ''}
-                unit={keypadField === 'air' ? 'psi' : 'm'}
-                onAccept={handleKeypadAccept}
-                onCancel={() => setKeypadOpen(false)}
-            />
-        </div>
-    );
-};
-
-

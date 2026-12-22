@@ -122,7 +122,7 @@ const nn = (x, label) => { if (x === '' || x === null || x === undefined) return
 function Grid({ cols, rows, setRows, dis, add, ph }) {
     return <div className="qs-sect">
         <table><thead><tr>{cols.map(c => <th key={c[0]}>{c[1]}</th>)}{add && <th />}</tr></thead>
-            <tbody>{rows.map((r, i) => <tr key={i}>{cols.map(([k, , ty, ro]) => <td key={k}>{ro ? <span className="qs-cell">{r[k] || '—'}</span>
+            <tbody>{rows.map((r, i) => <tr key={i}>{cols.map(([k, , ty, ro]) => <td key={k}>{ro ? <span className="qs-cell">{r[k] || '--'}</span>
                 : <input type={ty || 'number'} step="any" disabled={dis} value={r[k] ?? ''} placeholder={ph?.(k, i) || ''} onChange={e => setRows(rows.map((x, j) => (j === i ? { ...x, [k]: e.target.value } : x)))} />}</td>)}
                 {add && <td>{!dis && <button type="button" className="qs-x" title="Remove" onClick={() => setRows(rows.filter((_, j) => j !== i))}>×</button>}</td>}</tr>)}</tbody></table>
         {add && !dis && <button type="button" className="qs-link" onClick={() => setRows([...rows, add(rows)])}>+ add row</button>}

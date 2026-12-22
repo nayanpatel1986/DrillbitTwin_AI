@@ -1,6 +1,5 @@
 import time
 import threading
-import asyncio
 from services.timescale import TimescaleWrapper
 from database import SessionLocal
 from services.modbus_config import get_daq10_dashboard_mappings
@@ -94,10 +93,7 @@ class AnalyticsEngine:
                         sync_agent.enqueue_telemetry(self.latest_data)
                         etp_agent.update_snapshot(self.latest_data)
 
-                        loop = asyncio.new_event_loop()
-                        asyncio.set_event_loop(loop)
-                        loop.run_until_complete(self.ws_manager.broadcast(latest_data))
-                        loop.close()
+                        self.ws_manager.broadcast_from_thread(latest_data)
                 except Exception as e:
                     print(f"WS Error: {e}")
 

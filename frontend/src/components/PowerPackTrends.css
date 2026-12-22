@@ -1,0 +1,12 @@
+.eng-trends { position: sticky; top: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid rgba(148,163,184,.2); border-radius: 12px; background: #131d2e; }
+.eng-trends > header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.eng-trends h2 { margin: 0; font-size: 16px; font-weight: 800; }
+.eng-ranges, .eng-picks { display: flex; flex-wrap: wrap; gap: 4px; }
+.eng-ranges button, .eng-picks button, .eng-custom button { padding: 4px 9px; border: 1px solid #38506f; border-radius: 6px; background: transparent; color: #cbd5e1; font-size: 12px; font-weight: 600; cursor: pointer; }
+.eng-ranges button[aria-pressed=true], .eng-picks button[aria-pressed=true] { background: #1f5f94; border-color: #4aa3e0; color: #fff; }
+.eng-picks button:disabled { opacity: .45; cursor: not-allowed; }
+.eng-custom { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; font-size: 12px; color: #cbd5e1; }
+.eng-custom label { display: flex; flex-direction: column; gap: 2px; }
+.eng-custom input { padding: 4px 6px; border: 1px solid #38506f; border-radius: 6px; background: #0b1422; color: #f1f5f9; }
+.eng-custom [role=alert] { color: #fca5a5; }
+.eng-empty { padding: 26px 10px; margin: 0; text-align: center; font-size: 14px; color: #a8b5c5; }

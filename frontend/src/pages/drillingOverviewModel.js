@@ -128,7 +128,7 @@ export function operationState(current, { maxAgeS = 120 } = {}) {
 /** Format a reading: "—" when missing. */
 export function fmt(v, dp = 1) {
     const n = num(v);
-    return n == null ? '—' : n.toLocaleString('en-IN', { minimumFractionDigits: dp, maximumFractionDigits: dp });
+    return n == null ? '--' : n.toLocaleString('en-IN', { minimumFractionDigits: dp, maximumFractionDigits: dp });
 }
 
 /**

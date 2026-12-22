@@ -5,36 +5,40 @@ import { useSearchParams } from 'react-router-dom';
 import { useRealtimeData } from '../hooks/useRealtimeData';
 import { usePowerPlant, duration } from '../hooks/usePowerPlant';
 import { genState, isRunning, STATE_VIEW } from './powerPlant';
-import { EdrView } from './EDR';
+import { STATUS_HEX } from '../display';
+import PowerPackTrends from '../components/PowerPackTrends';
 
 const GENERATORS = [
     { id: 'gs-1', title: 'GS-1', color: '#38bdf8' },
-    { id: 'gs-2', title: 'GS-2', color: '#22c55e' },
-    { id: 'gs-3', title: 'GS-3', color: '#a3e635' },
-    { id: 'gs-4', title: 'GS-4', color: '#f59e0b' },
+    { id: 'gs-2', title: 'GS-2', color: '#818cf8' },
+    { id: 'gs-3', title: 'GS-3', color: '#2dd4bf' },
+    { id: 'gs-4', title: 'GS-4', color: '#c084fc' },
 ];
+
+// All readings share one accent, so colour is left free for status and alarms.
+const READING = STATUS_HEX.info;
 
 // [label, key, unit, colour]
 const GAUGES = [
-    ['Active Power', 'active_power_in_use', 'kW', '#4ade80'],
-    ['Engine Speed', 'speed', 'rpm', '#38bdf8'],
-    ['Average Current', 'average_current', 'A', '#a78bfa'],
+    ['Active Power', 'active_power_in_use', 'kW', READING],
+    ['Engine Speed', 'speed', 'rpm', READING],
+    ['Average Current', 'average_current', 'A', READING],
 ];
 const ELECTRICAL = [
-    ['Reactive Power', 'react_power_in_use', 'kVAR', '#fbbf24', Zap],
-    ['Frequency', 'frequency', 'Hz', '#34d399', Activity],
-    ['Voltage L-L', 'voltage', 'V', '#f472b6', PlugZap],
-    ['Power Factor', 'power_factor', '', '#818cf8', Cpu],
-    ['Oil Pressure', 'oil_pressure', 'kPa', '#facc15', Droplets],
-    ['Fuel Used', 'fuel_consumption', 'L', '#22d3ee', Fuel],
+    ['Reactive Power', 'react_power_in_use', 'kVAR', READING, Zap],
+    ['Frequency', 'frequency', 'Hz', READING, Activity],
+    ['Voltage L-L', 'voltage', 'V', READING, PlugZap],
+    ['Power Factor', 'power_factor', '', READING, Cpu],
+    ['Oil Pressure', 'oil_pressure', 'kPa', READING, Droplets],
+    ['Fuel Used', 'fuel_consumption', 'L', READING, Fuel],
 ];
 const THERMAL = [
-    ['Coolant', 'coolant_temp', '#fb923c'],
-    ['Bearing 1', 'bearing_1_temp', '#fb7185'],
-    ['Bearing 2', 'bearing_2_temp', '#fb7185'],
-    ['Winding 1', 'winding_1_temp', '#f97316'],
-    ['Winding 2', 'winding_2_temp', '#f97316'],
-    ['Winding 3', 'winding_3_temp', '#f97316'],
+    ['Coolant', 'coolant_temp', READING],
+    ['Bearing 1', 'bearing_1_temp', READING],
+    ['Bearing 2', 'bearing_2_temp', READING],
+    ['Winding 1', 'winding_1_temp', READING],
+    ['Winding 2', 'winding_2_temp', READING],
+    ['Winding 3', 'winding_3_temp', READING],
 ];
 const METRIC_KEYS = [...GAUGES, ...ELECTRICAL].map(m => m[1]).concat(THERMAL.map(m => m[1]));
 
@@ -104,7 +108,7 @@ function GensetArt({ color, state, size = 150, uid }) {
     const edge = dim ? '#475569' : color;
     const id = `ga-${uid}`;
     return (
-        <svg viewBox="0 0 200 120" width={size} style={{ display: 'block', overflow: 'visible', opacity: state.code === 'stop' ? 0.7 : 1, filter: state.code === 'stop' ? 'saturate(0.55)' : 'none' }} aria-hidden="true">
+        <svg viewBox="0 0 200 120" width={size} style={{ display: 'block', overflow: 'visible', opacity: state.code === 'stopped' ? 0.7 : 1, filter: state.code === 'stopped' ? 'saturate(0.55)' : 'none' }} aria-hidden="true">
             <defs>
                 <linearGradient id={`${id}-alt`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={dim ? '#475569' : color} stopOpacity="0.95" /><stop offset="100%" stopColor={dim ? '#1e293b' : color} stopOpacity="0.35" /></linearGradient>
                 <linearGradient id={`${id}-eng`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#334155" /><stop offset="100%" stopColor="#0f172a" /></linearGradient>
@@ -155,8 +159,8 @@ function MiniRing({ value, max, color, label, unit }) {
                 {f !== null && <circle cx="20" cy="20" r={r} fill="none" stroke={color} strokeWidth="4" strokeLinecap="round" strokeDasharray={`${c * f} ${c}`} transform="rotate(-90 20 20)" style={{ transition: 'stroke-dasharray .4s' }} />}
             </svg>
             <Box>
-                <Typography sx={{ color: '#64748b', fontSize: '0.52rem', fontWeight: 900, letterSpacing: 0.4, textTransform: 'uppercase', lineHeight: 1.1, whiteSpace: 'nowrap' }}>{label}</Typography>
-                <Typography sx={{ color: '#e2e8f0', fontFamily: DIGI, fontWeight: 900, fontSize: '0.78rem', lineHeight: 1.2, whiteSpace: 'nowrap' }}>{format(value)}<Box component="span" sx={{ color: '#64748b', fontSize: '0.62rem', ml: 0.3, fontFamily: 'inherit' }}>{unit}</Box></Typography>
+                <Typography sx={{ color: '#64748b', fontSize: '0.69rem', fontWeight: 900, letterSpacing: 0.4, textTransform: 'uppercase', lineHeight: 1.1, whiteSpace: 'nowrap' }}>{label}</Typography>
+                <Typography sx={{ color: '#e2e8f0', fontFamily: DIGI, fontWeight: 900, fontSize: '0.78rem', lineHeight: 1.2, whiteSpace: 'nowrap' }}>{format(value)}<Box component="span" sx={{ color: '#64748b', fontSize: '0.69rem', ml: 0.3, fontFamily: 'inherit' }}>{unit}</Box></Typography>
             </Box>
         </Box>
     );
@@ -180,7 +184,7 @@ function FleetCard({ gen, data, active, onClick }) {
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 0.5 }}>
                     <Box sx={{ flex: '0 0 36%', maxWidth: 115 }}><GensetArt color={gen.color} state={state} size="100%" uid={gen.id} /></Box>
                     <Box sx={{ flex: 1, minWidth: 0 }}>
-                        <Typography sx={{ color: '#64748b', fontSize: '0.6rem', fontWeight: 900, letterSpacing: 1, textTransform: 'uppercase' }}>Active power</Typography>
+                        <Typography sx={{ color: '#64748b', fontSize: '0.69rem', fontWeight: 900, letterSpacing: 1, textTransform: 'uppercase' }}>Active power</Typography>
                         <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.5 }}>
                             <Typography sx={{ color: state.code === 'unknown' ? '#64748b' : gen.color, fontFamily: DIGI, fontSize: '1.45rem', fontWeight: 900, lineHeight: 1.05, textShadow: `0 0 18px ${gen.color}, 0 0 4px ${gen.color}aa` }}>{format(kw)}</Typography>
                             <Typography sx={{ color: '#94a3b8', fontWeight: 800, fontSize: '0.8rem' }}>kW</Typography>
@@ -193,8 +197,8 @@ function FleetCard({ gen, data, active, onClick }) {
                 <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 0.5, mt: 0.75, pt: 0.75, borderTop: '1px solid #1e293b' }}>
                     <MiniRing label="Speed" unit="rpm" color="#38bdf8" value={number(read(data, 'speed'))} max={rangeMax(data, 'speed')} />
                     <MiniRing label="Amps" unit="A" color="#a78bfa" value={number(read(data, 'average_current'))} max={rangeMax(data, 'average_current')} />
-                    <MiniRing label="Cool." unit="°C" color="#fb923c" value={number(read(data, 'coolant_temp'))} max={rangeMax(data, 'coolant_temp')} />
-                    <MiniRing label="Oil" unit="kPa" color="#facc15" value={number(read(data, 'oil_pressure'))} max={rangeMax(data, 'oil_pressure')} />
+                    <MiniRing label="Cool." unit="°C" color={READING} value={number(read(data, 'coolant_temp'))} max={rangeMax(data, 'coolant_temp')} />
+                    <MiniRing label="Oil" unit="kPa" color={READING} value={number(read(data, 'oil_pressure'))} max={rangeMax(data, 'oil_pressure')} />
                 </Box>
             </Box>
         </Box>
@@ -219,7 +223,7 @@ function FleetCardSlim({ gen, data, active, onClick }) {
                 </Box>
                 <Box sx={{ minWidth: 0 }}>
                     <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 0.5 }}>
-                        <Typography sx={{ color: '#64748b', fontSize: '0.58rem', fontWeight: 900, letterSpacing: 1, textTransform: 'uppercase', mr: 'auto' }}>Active power</Typography>
+                        <Typography sx={{ color: '#64748b', fontSize: '0.69rem', fontWeight: 900, letterSpacing: 1, textTransform: 'uppercase', mr: 'auto' }}>Active power</Typography>
                         <Typography sx={{ color: state.code === 'unknown' ? '#64748b' : gen.color, fontFamily: DIGI, fontSize: '1.5rem', fontWeight: 900, lineHeight: 1, textShadow: on ? `0 0 14px ${gen.color}` : 'none' }}>{format(kw)}</Typography>
                         <Typography sx={{ color: '#94a3b8', fontWeight: 800, fontSize: '0.75rem' }}>kW</Typography>
                     </Box>
@@ -231,8 +235,8 @@ function FleetCardSlim({ gen, data, active, onClick }) {
             <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 0.5, mt: 0.7, pt: 0.6, borderTop: '1px solid #1e293b' }}>
                 <MiniRing label="Speed" unit="rpm" color="#38bdf8" value={number(read(data, 'speed'))} max={rangeMax(data, 'speed')} />
                 <MiniRing label="Amps" unit="A" color="#a78bfa" value={number(read(data, 'average_current'))} max={rangeMax(data, 'average_current')} />
-                <MiniRing label="Cool." unit="°C" color="#fb923c" value={number(read(data, 'coolant_temp'))} max={rangeMax(data, 'coolant_temp')} />
-                <MiniRing label="Oil" unit="kPa" color="#facc15" value={number(read(data, 'oil_pressure'))} max={rangeMax(data, 'oil_pressure')} />
+                <MiniRing label="Cool." unit="°C" color={READING} value={number(read(data, 'coolant_temp'))} max={rangeMax(data, 'coolant_temp')} />
+                <MiniRing label="Oil" unit="kPa" color={READING} value={number(read(data, 'oil_pressure'))} max={rangeMax(data, 'oil_pressure')} />
             </Box>
         </Box>
     );
@@ -299,12 +303,12 @@ function PowerFlow({ liveData, active, onSelect }) {
 function FleetKpi({ label, value, unit, color, sub }) {
     return (
         <Box sx={{ px: 1.25, py: 0.6, borderRadius: 2, bgcolor: 'rgba(2,6,23,0.55)', border: '1px solid #1e3a5f', boxShadow: `inset 0 0 22px ${color}26, 0 0 14px ${color}1f`, borderColor: `${color}55` }}>
-            <Typography sx={{ color: '#64748b', fontSize: '0.6rem', fontWeight: 900, letterSpacing: 1.2, textTransform: 'uppercase' }}>{label}</Typography>
+            <Typography sx={{ color: '#64748b', fontSize: '0.69rem', fontWeight: 900, letterSpacing: 1.2, textTransform: 'uppercase' }}>{label}</Typography>
             <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.6 }}>
                 <Typography sx={{ color, fontFamily: DIGI, fontSize: '1.25rem', fontWeight: 900, lineHeight: 1.1, textShadow: `0 0 16px ${color}, 0 0 4px ${color}88` }}>{value}</Typography>
                 {unit && <Typography sx={{ color: '#94a3b8', fontWeight: 800, fontSize: '0.75rem' }}>{unit}</Typography>}
             </Box>
-            {sub && <Typography sx={{ color: '#64748b', fontSize: '0.62rem', fontWeight: 700 }}>{sub}</Typography>}
+            {sub && <Typography sx={{ color: '#64748b', fontSize: '0.69rem', fontWeight: 700 }}>{sub}</Typography>}
         </Box>
     );
 }
@@ -316,7 +320,7 @@ function ArcGauge({ label, value, unit, max, color, compact }) {
     const f = fraction(value, max);
     return (
         <Paper elevation={0} sx={{ p: compact ? 1 : 1.5, borderRadius: 3, textAlign: 'center', background: `radial-gradient(120% 90% at 50% 0%, ${color}40 0%, ${color}10 40%, rgba(15,23,42,0.97) 70%)`, border: `1px solid ${color}66`, boxShadow: `0 0 22px ${color}26, inset 0 1px 0 ${color}55` }}>
-            <Typography sx={{ color: '#94a3b8', fontSize: '0.68rem', fontWeight: 900, textTransform: 'uppercase', letterSpacing: 0.8 }}>{label}</Typography>
+            <Typography sx={{ color: '#94a3b8', fontSize: '0.69rem', fontWeight: 900, textTransform: 'uppercase', letterSpacing: 0.8 }}>{label}</Typography>
             <Box sx={{ position: 'relative', width: '100%', maxWidth: compact ? 165 : 190, mx: 'auto' }}>
                 {f !== null && f > 0 && <Box sx={{ position: 'absolute', left: '50%', top: '52%', width: '62%', aspectRatio: '1', transform: 'translate(-50%, -50%)', borderRadius: '50%',
                     background: `radial-gradient(circle, ${color}33 0%, transparent 70%)`, '@keyframes gsHalo': { '0%,100%': { opacity: 0.55 }, '50%': { opacity: 1 } }, animation: 'gsHalo 2.6s ease-in-out infinite' }} />}
@@ -324,7 +328,7 @@ function ArcGauge({ label, value, unit, max, color, compact }) {
                     <defs><linearGradient id={`g-${label.replace(/\s/g, '')}`} x1="0" x2="1"><stop offset="0%" stopColor={color} stopOpacity="0.55" /><stop offset="100%" stopColor={color} /></linearGradient></defs>
                     {Array.from({ length: 25 }, (_, i) => { const [x, y] = [C + 74 * Math.cos((start + sweep * i / 24) * Math.PI / 180), C + 74 * Math.sin((start + sweep * i / 24) * Math.PI / 180)];
                         return <circle key={i} cx={x} cy={y} r={i % 6 === 0 ? 1.6 : 0.9} fill={f !== null && i / 24 <= f ? color : '#475569'} opacity={f !== null && i / 24 <= f ? 0.95 : 0.6} />; })}
-                    <path d={arc(start, start + sweep)} stroke="rgba(100,116,139,0.3)" strokeWidth="11" fill="none" strokeLinecap="round" />
+                    <path d={arc(start, start + sweep)} strokeDasharray={f === null ? '1 20' : undefined} stroke="rgba(100,116,139,0.3)" strokeWidth="11" fill="none" strokeLinecap="round" />
                     {f !== null && f > 0 && <path d={arc(start, start + sweep * Math.max(f, 0.01))} stroke={`url(#g-${label.replace(/\s/g, '')})`} strokeWidth="12" fill="none" strokeLinecap="round"
                         style={{ filter: `drop-shadow(0 0 9px ${color}) drop-shadow(0 0 3px ${color})`, transition: 'all .4s ease' }} />}
                 </svg>
@@ -335,10 +339,10 @@ function ArcGauge({ label, value, unit, max, color, compact }) {
             </Box>
             <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.75, mt: -0.25, flexWrap: 'wrap' }}>
                 <Box sx={{ px: 1, py: 0.2, borderRadius: 99, bgcolor: `${color}26`, border: `1px solid ${color}66` }}>
-                    <Typography sx={{ color, fontSize: '0.62rem', fontWeight: 900, letterSpacing: 0.5 }}>{f !== null ? `${Math.round(f * 100)} % of scale` : 'no PLC scale'}</Typography>
+                    <Typography sx={{ color, fontSize: '0.69rem', fontWeight: 900, letterSpacing: 0.5 }}>{f !== null ? `${Math.round(f * 100)} % of scale` : 'no PLC scale'}</Typography>
                 </Box>
                 {max ? <Box sx={{ px: 1, py: 0.2, borderRadius: 99, bgcolor: 'rgba(2,6,23,0.6)', border: '1px solid #334155' }}>
-                    <Typography sx={{ color: '#94a3b8', fontSize: '0.62rem', fontWeight: 800 }}>0 – {format(max)} {unit}</Typography>
+                    <Typography sx={{ color: '#94a3b8', fontSize: '0.69rem', fontWeight: 800 }}>0 – {format(max)} {unit}</Typography>
                 </Box> : null}
             </Box>
         </Paper>
@@ -351,7 +355,7 @@ function Tile({ label, value, unit, color, Icon, compact }) {
             transition: 'border-color .2s', '&:hover': { borderColor: color } }}>
             <Box sx={{ width: compact ? { xs: 38, xl: 48 } : 38, height: compact ? { xs: 38, xl: 48 } : 38, borderRadius: 2.5, display: 'grid', placeItems: 'center', background: `linear-gradient(135deg, ${color}66, ${color}22)`, color: '#fff', flexShrink: 0, boxShadow: `0 0 14px ${color}88` }}><Icon size={21} /></Box>
             <Box sx={{ minWidth: 0 }}>
-                <Typography sx={{ color: '#94a3b8', fontSize: '0.66rem', fontWeight: 900, textTransform: 'uppercase', letterSpacing: 0.6 }}>{label}</Typography>
+                <Typography sx={{ color: '#94a3b8', fontSize: '0.69rem', fontWeight: 900, textTransform: 'uppercase', letterSpacing: 0.6 }}>{label}</Typography>
                 <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.5 }}>
                     <Typography sx={{ color: '#f8fafc', fontFamily: DIGI, fontSize: compact ? { xs: '1.45rem', xl: '2rem' } : '1.45rem', fontWeight: 900, lineHeight: 1.15, textShadow: `0 0 12px ${color}` }}>{format(value)}</Typography>
                     <Typography sx={{ color, fontWeight: 800, fontSize: '0.78rem' }}>{unit}</Typography>
@@ -371,15 +375,16 @@ function ThermalRow({ label, value, max, color }) {
                 <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: value !== null ? color : '#475569', boxShadow: value !== null ? `0 0 8px ${color}` : 'none' }} />
                 <Typography sx={{ color: '#cbd5e1', fontSize: '0.78rem', fontWeight: 800 }}>{label}</Typography>
             </Box>
+            {/* a level strip only against a scale the controller gave */}
             <Box sx={{ display: 'grid', gridTemplateColumns: `repeat(${N}, 1fr)`, gap: '3px', height: 14 }}>
-                {Array.from({ length: N }, (_, i) => {
+                {f !== null && Array.from({ length: N }, (_, i) => {
                     const on = i < lit;
                     return <Box key={i} sx={{ borderRadius: '2px', bgcolor: on ? color : 'rgba(100,116,139,0.22)', opacity: on ? 0.45 + 0.55 * ((i + 1) / Math.max(lit, 1)) : 1,
                         boxShadow: on && i === lit - 1 ? `0 0 10px ${color}, 0 0 3px ${color}` : 'none', transition: 'background-color .3s' }} />;
                 })}
             </Box>
             <Box sx={{ justifySelf: 'end', px: 0.9, py: 0.2, borderRadius: 1.5, bgcolor: value !== null ? `${color}22` : 'transparent', border: `1px solid ${value !== null ? `${color}66` : '#334155'}` }}>
-                <Typography sx={{ color: '#f8fafc', fontFamily: DIGI, fontWeight: 900, fontSize: '0.92rem', textShadow: `0 0 8px ${color}` }}>{format(value)}<Box component="span" sx={{ color: '#94a3b8', fontSize: '0.66rem', ml: 0.3 }}>°C</Box></Typography>
+                <Typography sx={{ color: '#f8fafc', fontFamily: DIGI, fontWeight: 900, fontSize: '0.92rem', textShadow: `0 0 8px ${color}` }}>{format(value)}<Box component="span" sx={{ color: '#94a3b8', fontSize: '0.69rem', ml: 0.3 }}>°C</Box></Typography>
             </Box>
         </Box>
     );
@@ -402,19 +407,19 @@ function RuntimeLedger({ color, entry, settings }) {
         <Paper elevation={0} sx={{ ...panelSx, px: 1.75, py: 1, flexShrink: 0 }}>
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap' }}>
                 <Typography sx={sectionTitle}><Clock size={14} color={color} /> Time in each state (edge server)</Typography>
-                <Typography sx={{ color: '#64748b', fontSize: '0.6rem', fontWeight: 800 }}>
+                <Typography sx={{ color: '#64748b', fontSize: '0.69rem', fontWeight: 800 }}>
                     {observed > 0 ? `counted over ${duration(observed)} of observation` : 'nothing counted yet'}
                 </Typography>
             </Box>
             <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: 0.75, mt: 0.75 }}>
                 {STATE_ORDER.map((code) => (
                     <Box key={code} sx={{ px: 0.75, py: 0.5, borderRadius: 1.5, border: `1px solid ${STATE_VIEW[code].color}55`, background: `${STATE_VIEW[code].color}14` }}>
-                        <Typography sx={{ color: STATE_VIEW[code].color, fontSize: '0.52rem', fontWeight: 900, letterSpacing: 0.4, textTransform: 'uppercase', lineHeight: 1.2 }}>{STATE_VIEW[code].short}</Typography>
+                        <Typography sx={{ color: STATE_VIEW[code].color, fontSize: '0.69rem', fontWeight: 900, letterSpacing: 0.4, textTransform: 'uppercase', lineHeight: 1.2 }}>{STATE_VIEW[code].short}</Typography>
                         <Typography sx={{ color: '#e2e8f0', fontFamily: DIGI, fontWeight: 900, fontSize: '0.8rem', lineHeight: 1.3 }}>{duration(durations[code]) ?? '--'}</Typography>
                     </Box>
                 ))}
                 <Box sx={{ px: 0.75, py: 0.5, borderRadius: 1.5, border: '1px solid #33415588', background: 'rgba(15,23,42,0.6)' }}>
-                    <Typography sx={{ color: '#94a3b8', fontSize: '0.52rem', fontWeight: 900, letterSpacing: 0.4, textTransform: 'uppercase', lineHeight: 1.2 }}>Energy</Typography>
+                    <Typography sx={{ color: '#94a3b8', fontSize: '0.69rem', fontWeight: 900, letterSpacing: 0.4, textTransform: 'uppercase', lineHeight: 1.2 }}>Energy</Typography>
                     <Typography sx={{ color: '#e2e8f0', fontFamily: DIGI, fontWeight: 900, fontSize: '0.8rem', lineHeight: 1.3 }}>
                         {Number.isFinite(energy) ? `${energy.toFixed(energy < 100 ? 2 : 0)} kWh` : '--'}
                     </Typography>
@@ -422,12 +427,12 @@ function RuntimeLedger({ color, entry, settings }) {
             </Box>
             <Box sx={{ mt: 0.75, display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
                 {settings && !settings.low_load_configured && (
-                    <Typography sx={{ color: '#fbbf24', fontSize: '0.62rem', fontWeight: 700 }}>
+                    <Typography sx={{ color: '#fbbf24', fontSize: '0.69rem', fontWeight: 700 }}>
                         Low-load band not reported: no low-load threshold has been entered for this rig.
                     </Typography>
                 )}
                 {!fuel.available && fuel.reason && (
-                    <Typography sx={{ color: '#94a3b8', fontSize: '0.62rem', fontWeight: 700 }}>
+                    <Typography sx={{ color: '#94a3b8', fontSize: '0.69rem', fontWeight: 700 }}>
                         Fuel use and efficiency not shown: {fuel.reason}
                     </Typography>
                 )}
@@ -437,6 +442,7 @@ function RuntimeLedger({ color, entry, settings }) {
 }
 
 
+const GENSET_TRENDS = ['active_power_in_use', 'speed', 'generator_current', 'load_percent', 'coolant_temp'];
 export default function GenSetHub() {
     const [searchParams, setSearchParams] = useSearchParams();
     const requested = searchParams.get('tab');
@@ -448,15 +454,6 @@ export default function GenSetHub() {
     const plantEntry = plantGenerators?.[`gs${active.slice(-1)}`] || null;
     const state = genState(data);
     const liveValues = useMemo(() => Object.entries(data).filter(([key]) => !key.startsWith('_') && key !== 'display_ranges').slice(0, 32), [data]);
-    const edrChannels = useMemo(() => METRIC_KEYS.map((key) => `gs${active.slice(-1)}.${key}`), [active]);
-    const edrStrips = useMemo(() => ([{
-        title: selected.title,
-        pens: [
-            { channelId: `gs${active.slice(-1)}.active_power_in_use`, color: '#4ade80', min: 0, max: 1000, enabled: true },
-            { channelId: `gs${active.slice(-1)}.speed`, color: '#38bdf8', min: 0, max: 1800, enabled: true },
-            { channelId: `gs${active.slice(-1)}.average_current`, color: '#a78bfa', min: 0, max: 1000, enabled: true },
-        ],
-    }]), [active, selected.title]);
     const plcOk = connectionStatus === 'connected';
     const fleet = useMemo(() => {
         const ds = GENERATORS.map(g => liveData?.[`gs${g.id.slice(-1)}`] || {});
@@ -488,9 +485,9 @@ export default function GenSetHub() {
                             <Box sx={{ width: 6, alignSelf: 'stretch', borderRadius: 3, bgcolor: selected.color, boxShadow: `0 0 12px ${selected.color}` }} />
                             <Typography sx={{ color: '#f8fafc', fontSize: '1.7rem', fontWeight: 900, letterSpacing: 1, lineHeight: 1 }}>{selected.title}</Typography>
                             <StatusPill state={state} />
-                            <Typography role="status" sx={{ color: plcOk ? '#4ade80' : '#94a3b8', fontSize: '0.7rem', fontWeight: 900, letterSpacing: 0.8 }}>{`PLC ${plcOk ? 'CONNECTED' : 'OFFLINE'}`}</Typography>
+                            <Typography role="status" sx={{ color: plcOk ? STATUS_HEX.ok : STATUS_HEX.off, fontSize: '0.7rem', fontWeight: 900, letterSpacing: 0.8 }}>{`PLC ${plcOk ? 'CONNECTED' : 'OFFLINE'}`}</Typography>
                             {(plantEntry?.why || state.why) && (
-                                <Typography sx={{ color: '#94a3b8', fontSize: '0.64rem', fontWeight: 700, fontStyle: 'italic' }}>
+                                <Typography sx={{ color: '#94a3b8', fontSize: '0.69rem', fontWeight: 700, fontStyle: 'italic' }}>
                                     {plantEntry?.why || state.why}
                                 </Typography>
                             )}
@@ -500,7 +497,7 @@ export default function GenSetHub() {
                               ['Run Hours', format(read(data, 'run_hours')), 'h', Clock, null], ['Power Exported', format(read(data, 'tot_power_exported')), '', Zap, null]].map(([l, v, u, Icon, c]) => (
                                 <Box key={l} sx={{ px: 1.25, py: 0.5, borderRadius: 2, minWidth: 118, border: `1px solid ${c ? `${c}77` : '#334155'}`,
                                     background: c ? `linear-gradient(135deg, ${c}30, rgba(15,23,42,0.7))` : 'rgba(15,23,42,0.6)' }} title={l === 'Power Exported' ? 'unit not verified' : undefined}>
-                                    <Typography sx={{ ...sectionTitle, fontSize: '0.58rem', gap: 0.5, color: '#cbd5e1' }}><Icon size={12} color={c || '#94a3b8'} />{l}</Typography>
+                                    <Typography sx={{ ...sectionTitle, fontSize: '0.69rem', gap: 0.5, color: '#cbd5e1' }}><Icon size={12} color={c || '#94a3b8'} />{l}</Typography>
                                     <Typography sx={{ color: '#f8fafc', fontFamily: DIGI, fontWeight: 900, fontSize: '1.1rem', lineHeight: 1.2, textShadow: c ? `0 0 10px ${c}` : 'none' }}>{v}{u && <Box component="span" sx={{ color: '#94a3b8', fontSize: '0.7rem', ml: 0.4 }}>{u}</Box>}</Typography>
                                 </Box>
                             ))}
@@ -520,25 +517,22 @@ export default function GenSetHub() {
                             {ELECTRICAL.map(([label, key, unit, color, Icon]) => <Tile key={key} compact label={label} unit={unit} color={color} Icon={Icon} value={number(read(data, key))} />)}
                         </Box>
                         <Paper elevation={0} sx={{ ...panelSx, p: 1.5, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-                            <Typography sx={sectionTitle}><Thermometer size={16} color="#fb923c" /> Temperatures</Typography>
-                            <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-evenly', gap: 0.75, mt: 0.75 }}>
-                                {THERMAL.map(([label, key, color]) => <ThermalRow key={key} label={label} color={color} value={number(read(data, key))} max={rangeMax(data, key)} />)}
+                            <Typography sx={sectionTitle}><Thermometer size={16} color={READING} /> Temperatures</Typography>
+                            <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-start', gap: 0.75, mt: 1.5 }}>
+                                {THERMAL.filter(([, key]) => number(read(data, key)) !== null).map(([label, key, color]) => <ThermalRow key={key} label={label} color={color} value={number(read(data, key))} max={rangeMax(data, key)} />)}
                             </Box>
+                            {THERMAL.some(([, key]) => number(read(data, key)) === null) && <Typography sx={{ color: '#94a3b8', fontSize: '0.75rem', mt: 0.75 }}>
+                                Not reported by this controller: {THERMAL.filter(([, key]) => number(read(data, key)) === null).map(([label]) => label.toLowerCase()).join(', ')}.</Typography>}
                             {others.length > 0 && <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, mt: 0.75, pt: 0.75, borderTop: '1px solid #334155' }}>
-                                {others.map(([key, value]) => <Typography key={key} sx={{ color: '#94a3b8', fontSize: '0.66rem', fontWeight: 800 }}>
-                                    {key.replace(/_/g, ' ')}: <Box component="span" sx={{ color: '#f1f5f9', fontFamily: DIGI }}>{typeof value === 'number' ? format(value) : value}</Box></Typography>)}
+                                {others.map(([key, value]) => <Typography key={key} sx={{ color: '#94a3b8', fontSize: '0.69rem', fontWeight: 800 }}>
+                                    {key.replace(/_/g, ' ').replace('apparant', 'apparent')}: <Box component="span" sx={{ color: '#f1f5f9', fontFamily: DIGI }}>{typeof value === 'number' ? format(value) : value}</Box></Typography>)}
                             </Box>}
                         </Paper>
                     </Box>
                 </Box>
 
-                {/* EDR trend of the selected generator */}
-                <Box sx={{ minHeight: { xs: 460, lg: 0 }, display: 'flex', flexDirection: 'column' }}>
-                    <Paper elevation={0} sx={{ ...panelSx, flex: 1, minHeight: 0, p: 1.25, display: 'flex', flexDirection: 'column', borderTop: `3px solid ${selected.color}` }}>
-                        <Typography sx={{ ...sectionTitle, mb: 0.75 }}><Activity size={15} color={selected.color} /> {selected.title} EDR</Typography>
-                        <Box sx={{ flex: 1, minHeight: 0 }}><EdrView mode="compact" storageKey={`edr-genset-${active}`} defaultStrips={edrStrips} channels={edrChannels} /></Box>
-                    </Paper>
-                </Box>
+                {/* Recorded trend of the selected generator, read from its own controller's history */}
+                <Box sx={{ minHeight: { xs: 460, lg: 0 }, overflowY: 'auto' }}><PowerPackTrends key={active} id={active.slice(-1)} title={`${selected.title} trends`} defaults={GENSET_TRENDS} /></Box>
             </Box>
         </Box>
     );

@@ -604,7 +604,7 @@ def _risk_trend(rows, series, vol_events, an_events, tg, cfg, start, stop, spp_c
 
 def _matrix(rm, scores):
     if not rm or not rm.get("likelihood_bands") or not rm.get("consequence"):
-        return {"available": False, "reason": "No approved likelihood/consequence method configured (Configure › Thresholds › Wellbore risk matrix)."}
+        return {"available": False, "reason": "No approved likelihood/consequence method configured (Configure › Detection rules › Risk matrix method)."}
     bands = rm["likelihood_bands"]
     items = []
     for key, name in RISKS:

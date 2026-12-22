@@ -6,7 +6,7 @@ Records (analytics_store entries, revisioned / voidable, effective from their ev
   survey        accepted station MD / inclination / azimuth + north reference, source, revision
   mud_check     timestamped mud report incl. sample location, temperature, Fann readings
   rig_equipment rig / pump / surface-line specifications (configured, not measured condition)
-  benchmark     approved performance benchmarks (separate from safety limits in Thresholds)
+  benchmark     approved performance benchmarks (separate from limits in Targets & limits / Ratings & sensors)
   equipment     bit / BHA run (existing)
 
 Everything here is read-only analytics; nothing is sent to the PLC or rig equipment.
@@ -252,7 +252,7 @@ def pick_benchmark(bm: Dict[str, List[Dict[str, Any]]], metric: str, cased: Opti
 
 
 def apply_benchmarks(cfg: Dict[str, Any], bm: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
-    """Approved benchmark records override the single-value targets in Thresholds for rig-performance ILT."""
+    """Approved benchmark records override the single-value targets in Targets & limits for rig-performance ILT."""
     out = dict(cfg)
     src = {}
     b = pick_benchmark(bm, "connection_s") or pick_benchmark(bm, "w2w_s")
@@ -297,7 +297,7 @@ SCHEDULE = [
     ("Mud properties", "Records › Mud checks", "Each new measurement (not retrospective)"),
     ("Rig, pump & surface-line specifications", "Records › Rig equipment", "Initially and after equipment changes"),
     ("Benchmarks (performance)", "Records › Benchmarks (approval status)", "When approved benchmarks change"),
-    ("Safety / operating limits", "Thresholds", "When approved limits change"),
+    ("Safety / operating limits", "Targets & limits; Ratings & sensors", "When approved limits change"),
     ("Operational annotations", "Records › Events / NPT / transfers", "When events occur"),
     ("Live measurements", "Automatic from telemetry", "Continuous"),
 ]
@@ -319,7 +319,7 @@ def readiness(records, programme, cfg, t, signals_available: Dict[str, bool]) ->
     add("On-bottom ROP, footage, operation timeline", ["depth", "bit depth", "WOB/RPM/flow tags"],
         [m for m, ok in (("hole depth tag", sig("depth")), ("bit depth tag", sig("bit_depth"))) if not ok], "Overview, Rig Performance")
     add("Connection phases (pre / in slips / post)", ["slips signal or slips hook-load threshold"],
-        [] if (cfg.get("slips_in_codes") or cfg.get("slips_hookload_t") is not None) else ["slips status codes or slips hook-load threshold (Thresholds)"], "Rig Performance › Connections")
+        [] if (cfg.get("slips_in_codes") or cfg.get("slips_hookload_t") is not None) else ["slips status codes or slips hook-load threshold (Ratings & sensors)"], "Rig Performance › Connections")
     add("ILT against benchmarks", ["approved benchmark records or targets"],
         [] if (has("benchmark") or cfg.get("connection_target_min")) else ["approved connection / trip benchmarks (Records › Benchmarks)"], "Rig Performance › ILT/NPT")
     add("MSE / DOC", ["torque unit", "bit size"], [m for m, ok in (("verified torque unit", cfg.get("torque_unit")), ("bit record with size", bit)) if not ok], "Drilling Performance")
@@ -335,7 +335,7 @@ def readiness(records, programme, cfg, t, signals_available: Dict[str, bool]) ->
         [m for m, ok in (("PP/FG profile", has("ppfg") or any((f.get("pore_pressure") or {}).get("value") for f in (programme or {}).get("formations") or [])), ("mud check", mud)) if not ok], "Wellbore › Well Balance")
     add("Trip sheet (expected vs measured displacement)", ["trip-tank tag", "string geometry (bit/BHA record)", "pipe-fill assumption"],
         [m for m, ok in (("trip-tank tag", sig("trip_tank")), ("drill pipe OD/ID", bp.get("dp_od_in") and bp.get("dp_id_in")),
-                         ("pipe-fill assumption (Thresholds › Trip sheet)", cfg.get("trip_pipe_fill"))) if not ok], "Drillstring › Trip (View trip sheet)")
+                         ("pipe-fill assumption (Targets & limits)", cfg.get("trip_pipe_fill"))) if not ok], "Drillstring › Trip (View trip sheet)")
     add("Pump-stop flowback comparison", ["flow-in tag", "active-tank or trip-tank tags", "≥ 5 comparable pump stops"],
         [m for m, ok in (("flow-in tag", sig("flow_in")), ("tank tags", sig("tank1") or sig("trip_tank"))) if not ok], "Wellbore › Hole Cleaning (View flowback)")
     add("Torque & drag model", ["string components", "surveys", "mud weight", "friction factors (assumed or calibrated)"],

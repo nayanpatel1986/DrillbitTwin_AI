@@ -1,18 +1,24 @@
 import os
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from database import get_db
 from db_models import User, UserRole
 from .utils import verify_password, get_password_hash, create_access_token
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from datetime import timedelta
 from typing import Optional
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login")
+
+def normalize_role_text(value) -> str:
+    """One spelling for a role. Older databases hold 'Admin', ' viewer ' or 'UserRole.VIEWER'."""
+    text = str(getattr(value, "value", value) or "").strip().lower()
+    return text.removeprefix("userrole.")
+
 
 class Token(BaseModel):
     access_token: str
@@ -33,8 +39,13 @@ class UserResponse(BaseModel):
     username: str
     email: str
     role: str
-    class Config:
-        from_attributes = True
+
+    model_config = {"from_attributes": True}
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def one_spelling(cls, value):
+        return normalize_role_text(value)
 
 
 def _ensure_unique_user_fields(user: UserCreate, db: Session):
@@ -93,25 +104,46 @@ def register(user: UserCreate, db: Session = Depends(get_db)):
 @router.post("/login", response_model=Token)
 async def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
     user = db.query(User).filter(User.username == form_data.username).first()
-    if not user or not verify_password(form_data.password, user.hashed_password):
+    if not user or user.is_active is False or not verify_password(form_data.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
     
+    return _session_for(user)
+
+
+def _session_for(user: User) -> dict:
     from .utils import ACCESS_TOKEN_EXPIRE_MINUTES
-    access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    access_token = create_access_token(
-        data={"sub": user.username, "role": user.role}, 
-        expires_delta=access_token_expires
-    )
     return {
-        "access_token": access_token,
+        "access_token": create_access_token(
+            data={"sub": user.username, "role": role_of(user)},
+            expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
+        ),
         "token_type": "bearer",
         "username": user.username,
-        "role": user.role,
+        "role": role_of(user),
     }
+
+
+@router.post("/kiosk-login", response_model=Token)
+def kiosk_login(request: Request, db: Session = Depends(get_db)):
+    """Signs the rig PC's own screen in without a password. Off unless KIOSK_USERNAME is set in config.env.
+
+    Only the computer the application runs on may use it: nginx overwrites X-Real-IP with the address that really
+    connected, so another machine on the rig network cannot pretend to be this one. Administrators are never signed in
+    this way.
+    """
+    username = os.getenv("KIOSK_USERNAME", "").strip()
+    source = request.headers.get("x-real-ip") or (request.client.host if request.client else "")
+    if not username or source not in {"127.0.0.1", "::1"}:
+        raise HTTPException(status_code=403, detail="Automatic sign-in is not available on this computer. Please sign in.")
+    user = db.query(User).filter(User.username == username).first()
+    if user is None or not user.is_active or role_of(user) == UserRole.ADMIN.value:
+        raise HTTPException(status_code=403, detail="Automatic sign-in is not set up correctly. Please sign in.")
+    return _session_for(user)
+
 
 async def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
     # Simple decode, in real app verify sub
@@ -132,19 +164,23 @@ async def get_current_user(token: str = Depends(oauth2_scheme), db: Session = De
         raise credentials_exception
     
     user = db.query(User).filter(User.username == username).first()
-    if user is None:
+    if user is None or user.is_active is False:
         raise credentials_exception
     return user
 
 
+def role_of(user) -> str:
+    return normalize_role_text(getattr(user, "role", None))
+
+
 def require_admin(current_user: User = Depends(get_current_user)):
-    if current_user.role != UserRole.ADMIN.value:
+    if role_of(current_user) != UserRole.ADMIN.value:
         raise HTTPException(status_code=403, detail="Admin access required")
     return current_user
 
 
 def require_operator_or_admin(current_user: User = Depends(get_current_user)):
-    if current_user.role not in {UserRole.ADMIN.value, UserRole.OPERATOR.value}:
+    if role_of(current_user) not in {UserRole.ADMIN.value, UserRole.OPERATOR.value}:
         raise HTTPException(status_code=403, detail="Operator or admin access required")
     return current_user
 
@@ -177,8 +213,8 @@ def delete_user(
     if target.username == current_user.username:
         raise HTTPException(status_code=400, detail="You cannot delete your own account")
 
-    if target.role == UserRole.ADMIN.value:
-        admin_count = db.query(User).filter(User.role == UserRole.ADMIN.value).count()
+    if role_of(target) == UserRole.ADMIN.value:
+        admin_count = sum(role_of(user) == UserRole.ADMIN.value for user in db.query(User).all())
         if admin_count <= 1:
             raise HTTPException(status_code=400, detail="Cannot delete the last admin user")
 
@@ -186,12 +222,8 @@ def delete_user(
     db.commit()
 
 @router.post("/verify-pin")
-async def verify_pin(data: PinVerify):
-    import os
-    manager_pin = os.getenv("MANAGER_PIN", "").strip()
-    if not manager_pin:
-        raise HTTPException(status_code=500, detail="MANAGER_PIN not configured in environment")
-        
-    if data.pin == manager_pin:
-        return {"success": True}
-    raise HTTPException(status_code=401, detail="Invalid Manager PIN")
+def verify_pin(data: PinVerify, user: User = Depends(require_operator_or_admin)):
+    """Checks the manager PIN. Needs a signed-in operator and locks after repeated wrong attempts: the PIN is short."""
+    from services.plc_write_policy import check_pin
+    check_pin(user.username, data.pin)
+    return {"success": True}

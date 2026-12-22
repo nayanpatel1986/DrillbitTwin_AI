@@ -126,7 +126,7 @@ function Dashboard({kind,canEdit}) {
     return <main className="svc">
         <header><div><h1>{isCement?'Cementing Unit':'Wireline Logging Unit'}</h1><p>{job?.rig||form.rig||'Rig not set'} · {job?.well||form.well||'Well not set'}</p></div><strong>FILE IMPORT · NO LIVE CONNECTION</strong></header>
         {message && <p role="status">{message}</p>}
-        <div className="svc-stats">{primary.map(([label,value],i)=><div key={label} style={{'--svc-tone':tones[i%5]}}><span>{label}</span><strong>{value}</strong></div>)}</div>
+        <div className="svc-stats">{primary.map(([label,value],i)=><div key={label} className={['No Data','Not recorded'].includes(value)?'is-empty':undefined} style={{'--svc-tone':tones[i%5]}}><span>{label}</span><strong>{value}</strong></div>)}</div>
         <div className="svc-grid">
             <Panel wide title={isCement?'Cementing Job Trends':'Connected Tool Curves'}>
                 {isCement ? cement.slice(0,3).map((field,i)=><Trend key={field[0]} rows={rows} field={field} color={tones[i]} notes={notes}/>) :
@@ -151,7 +151,7 @@ function Dashboard({kind,canEdit}) {
         </div>
         {canEdit && <Panel title="Job and Import Controls">
             <form className="svc-controls" onSubmit={e=>{e.preventDefault();run(async()=>{const r=await api.post('/specialized/jobs',{...form,kind});setId(r.data.id);});}}>
-                {['rig','well','wellbore','provider','device','name'].map(key=><label key={key}>{key}<input required value={form[key]} maxLength={100} onChange={e=>setForm({...form,[key]:e.target.value})}/></label>)}
+                {[['rig','Rig'],['well','Well'],['wellbore','Wellbore'],['provider','Service provider'],['device','Unit or device'],['name',isCement?'Job name':'Run name']].map(([key,label])=><label key={key}>{label}<input required value={form[key]} maxLength={100} onChange={e=>setForm({...form,[key]:e.target.value})}/></label>)}
                 {!isCement&&<><label>Pass <input type="number" min="1" max="1000" value={form.pass_number} onChange={e=>setForm({...form,pass_number:Number(e.target.value)})}/></label>
                 <label>Direction <select value={form.direction} onChange={e=>setForm({...form,direction:e.target.value})}><option>Not recorded</option><option>Up</option><option>Down</option></select></label></>}
                 <button disabled={busy}>Create {isCement?'job':'run'}</button>

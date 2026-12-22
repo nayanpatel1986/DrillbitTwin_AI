@@ -10,7 +10,7 @@ import { serverNow } from '../clock';
 // only, and a vertical three-pen trend (time or depth). View only - nothing is sent to the PLC or to the camera.
 // Values without a confirmed unit, unmapped equipment states and missing samples are shown as "—", never as zero.
 
-const fmtv = (v, dp) => (v == null ? '—' : v.toLocaleString('en-IN', { minimumFractionDigits: dp, maximumFractionDigits: dp }));
+const fmtv = (v, dp) => (v == null ? '--' : v.toLocaleString('en-IN', { minimumFractionDigits: dp, maximumFractionDigits: dp }));
 const KIND_LABEL = { rtsp: 'Live video (RTSP)', snapshot: 'Snapshot picture (JPEG address)', mjpeg: 'MJPEG video address' };
 const getTicket = async id => (await api.get(`/cameras/${id}/ticket`)).data.ticket;
 
@@ -195,7 +195,7 @@ function StatPanel({ label, tag, s, tone, stale }) {
     return <div className={`cd-stat${tone ? ` is-${tone}` : ''}${stale && s.v != null ? ' is-stale' : ''}`}>
         <div className="cd-stat-h"><b>{label}</b></div>
         <div className="cd-stat-m"><small>{s.unit || ' '}</small><em title="DAQ-10 register">{tag}</em></div>
-        <div className="cd-stat-v">{s.v == null ? '—' : s.v.toFixed(s.dp ?? 1)}</div>
+        <div className="cd-stat-v">{s.v == null ? '--' : s.v.toFixed(s.dp ?? 1)}</div>
         {s.note && <div className="cd-stat-n" title={s.note}>{s.note}</div>}
     </div>;
 }
@@ -255,7 +255,7 @@ function useHistory(prefs, custom, live, selectedHistoryOnly = false, plotPx = 6
                 : getRigHistoryOrNull(`-${prefs.win}m`, fields, points).then(r => { if (r == null) throw new Error('History not available'); return r; });
         req.then(raw => {
             if (gone) return;
-            const iv = (raw || []).map(r => r._sample_interval_ms).find(x => typeof x === 'number');
+            const iv = (raw || []).map(r => r._interval_ms).find(x => typeof x === 'number');
             setState({ rows: normRows(raw).slice(-6000), loading: false, err: '', res: iv || 0 });
         }).catch(e => {
             // a failed request keeps the trend already drawn (same window); the message shows only when nothing is drawn
@@ -439,7 +439,7 @@ export function TrendPanel({ data, meta, prefs, setPrefs, selectedHistoryOnly = 
                     <div className="muted">{tfmtS(tip.t)}{tip.pass ? ` · pass P${tip.pass.id}` : ''}</div>
                     {!depth && (tip.depth != null || tip.bit != null) && <div className="muted">Hole {fmtv(tip.depth, 2)} m · Bit {fmtv(tip.bit, 2)} m</div>}
                     {depth && <div className="muted">{prefs.depthSrc === 'Depth' ? 'Hole' : 'Bit'} depth {fmtv(tip.d, 2)} m{prefs.bin ? ` (bin centre, ${prefs.binMethod} of ${tip.n})` : ''}</div>}
-                    {prefs.pens.map((p, i) => <div key={i} style={{ color: PEN_COLORS[i] }}>{FIELD[p.key].label}: <b>{units[i]?.ok ? fmtv(tip.vals[i], FIELD[p.key].dp) : '—'}</b> {units[i]?.ok ? units[i].unit : ''}</div>)}
+                    {prefs.pens.map((p, i) => <div key={i} style={{ color: PEN_COLORS[i] }}>{FIELD[p.key].label}: <b>{units[i]?.ok ? fmtv(tip.vals[i], FIELD[p.key].dp) : '--'}</b> {units[i]?.ok ? units[i].unit : ''}</div>)}
                 </>}
             </div>}
         </div>
@@ -451,7 +451,7 @@ export function TrendPanel({ data, meta, prefs, setPrefs, selectedHistoryOnly = 
                     <select value={p.key} onChange={e => setPen(i, { key: e.target.value, mode: 'auto', min: '', max: '' })} aria-label={`Pen ${i + 1} parameter`}>
                         {FIELDS.map(f => { const fu = unitInfo(f.key, meta.registry, meta.cfg); return <option key={f.key} value={f.key} disabled={!fu.ok && f.key !== p.key}>{f.label}{fu.ok ? '' : ` (${fu.why})`}</option>; })}
                     </select></label>
-                <span className="cd-pv"><b>{u?.ok ? fmtv(v, FIELD[p.key].dp) : '—'}</b><small>{u?.ok ? u.unit : 'unit n/v'}</small></span>
+                <span className="cd-pv"><b>{u?.ok ? fmtv(v, FIELD[p.key].dp) : '--'}</b><small>{u?.ok ? u.unit : 'unit n/v'}</small></span>
                 <button type="button" className="cd-range" onClick={() => setRangeOpen(rangeOpen === i ? null : i)} title="Scale range - click to change">
                     {scales[i] ? `${+scales[i][0].toFixed(4)} – ${+scales[i][1].toFixed(4)}` : 'no scale'}<em>{p.mode === 'manual' ? 'MAN' : 'AUTO'}</em></button>
                 {rangeOpen === i && <div className="cd-range-pop">

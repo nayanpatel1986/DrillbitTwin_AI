@@ -13,7 +13,7 @@ def create_admin(username, email, password):
         if existing:
             print(f"User {username} already exists. Updating password and setting role to ADMIN.")
             existing.hashed_password = get_password_hash(password)
-            existing.role = UserRole.ADMIN
+            existing.role = UserRole.ADMIN.value
             db.commit()
             print("Successfully updated user to ADMIN.")
             return
@@ -22,7 +22,7 @@ def create_admin(username, email, password):
             username=username,
             email=email,
             hashed_password=get_password_hash(password),
-            role=UserRole.ADMIN
+            role=UserRole.ADMIN.value
         )
         db.add(admin_user)
         db.commit()

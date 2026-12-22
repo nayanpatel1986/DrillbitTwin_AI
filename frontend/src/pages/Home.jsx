@@ -23,8 +23,10 @@ function lastReading(data) {
     const stamps = Object.values(data?._quality || {}).map(field => Date.parse(field?.timestamp || '')).filter(Number.isFinite);
     const packet = Date.parse(data?._time || '');
     if (Number.isFinite(packet)) stamps.push(packet);
-    return stamps.length ? new Date(Math.max(...stamps)).toLocaleString() : '—';
+    return stamps.length ? new Date(Math.max(...stamps)).toLocaleString() : '--';
 }
+
+const hideMissing = (event) => { event.currentTarget.style.visibility = 'hidden'; event.currentTarget.parentElement.classList.add('is-missing'); };     // a picture that is not installed leaves the card, not a broken icon
 
 export default function Home({ role, onLogout }) {
     const [rigName, setRigName] = useState(null);
@@ -52,7 +54,7 @@ export default function Home({ role, onLogout }) {
     const identity = well?.rig?.trim() || rigName || 'Rig not configured';
     const cards = cardsFor(role);
     const lastReceived = lastReading(data);
-    const dataConnection = lastReceived === '—' && ['stale', 'missing'].includes(connectionStatus)
+    const dataConnection = lastReceived === '--' && ['stale', 'missing'].includes(connectionStatus)
         ? 'No readings' : connectionLabels[connectionStatus] || 'Not available';
     return <div className="home-portal">
         <div className="home-content">
@@ -60,10 +62,10 @@ export default function Home({ role, onLogout }) {
                 <section className="home-rig" aria-label="Rig information">
                     <div className="home-rig-brand"><span className="home-ongc"><img src={ongcLogo} alt="ONGC" /></span>
                         <span className="home-brand-copy"><strong>Drillbit Twin</strong><small>Rig Operations Portal</small></span></div>
-                    <img className="home-rig-photo" src="/home/rig.png" alt="Drilling rig at dusk" />
+                    <img onError={hideMissing} className="home-rig-photo" src="/home/rig.png" alt="Drilling rig at dusk" />
                     <div className="home-rig-title">{identity}</div>
                     <dl className="home-rig-status">
-                        <div><dt>Current well</dt><dd>{well?.name || '—'}</dd></div>
+                        <div><dt>Current well</dt><dd>{well?.name || '--'}</dd></div>
                         <div><dt>Activity</dt><dd>{operationState(activity).label || 'Unknown'}</dd></div>
                         <div><dt>Data connection</dt><dd><i className={`home-status-dot home-${connectionStatus}`} />{dataConnection}</dd></div>
                         <div><dt>Last received</dt><dd>{lastReceived}</dd></div>
@@ -76,14 +78,15 @@ export default function Home({ role, onLogout }) {
                         return <Link key={card.id} className={`home-card home-card-${card.image}`} to={card.path}
                             aria-label={`${card.title}: ${card.id === 'specialized' ? 'Cementing Services and Wireline Logging' : card.subtitle}`}>
                             <div className="home-card-art" aria-hidden="true">
+                                {card.id !== 'settings' && <Icon className="home-art-fallback" strokeWidth={1.2} />}
                                 {card.id === 'settings'
                                     ? <Settings className="home-settings-art" strokeWidth={1.5} />
                                     : card.id === 'equipment' ? <div className="home-equipment-pictures">
                                         {equipmentArtwork.map(([label, asset]) => <div key={asset}>
-                                            <img src={`/home/equipment-${asset}-reference.png`} alt="" loading="lazy"/>
+                                            <img onError={hideMissing} src={`/home/equipment-${asset}-reference.png`} alt="" loading="lazy"/>
                                             <span>{label}</span>
                                         </div>)}
-                                    </div> : <img src={`/home/${homeArtwork[card.id] || card.image}.png`} alt="" loading={card.id === 'drilling' || card.id === 'energy' ? 'eager' : 'lazy'} />}
+                                    </div> : <img onError={hideMissing} src={`/home/${homeArtwork[card.id] || card.image}.png`} alt="" loading={card.id === 'drilling' || card.id === 'energy' ? 'eager' : 'lazy'} />}
                             </div>
                             {card.id === 'specialized' && <div className="home-specialized-labels" aria-hidden="true">
                                 <span>Cementing Services</span><span>Wireline Logging</span>

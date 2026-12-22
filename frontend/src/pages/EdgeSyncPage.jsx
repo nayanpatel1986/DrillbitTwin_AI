@@ -76,6 +76,16 @@ function StateChip({ status }) {
     );
 }
 
+/** One plain sentence for the usual connection failures; the technical text stays one click away. */
+const LinkProblem = ({ text }) => {
+    const reason = [[/refused/i, 'The central server is not accepting connections at this address.'], [/timed? ?out/i, 'The central server did not answer in time.'],
+        [/getaddrinfo|name or service|resolve|nodename/i, 'The central server address could not be found on this network.'], [/certificate|ssl/i, 'The secure connection to the central server was not accepted.'],
+        [/unreachable|no route/i, 'There is no network path to the central server.'], [/\b40[13]\b|unauthori|forbidden/i, 'The central server refused the sign-in token.']].find(([pattern]) => pattern.test(text))?.[1];
+    if (!reason) return text;
+    return <>{reason} Data stays buffered on the rig and is sent when the link returns.
+        <details><summary>Technical detail</summary><code style={{ overflowWrap: 'anywhere' }}>{text}</code></details></>;
+};
+
 function StatTile({ label, value, color }) {
     return (
         <Paper
@@ -429,7 +439,7 @@ export default function EdgeSyncPage() {
 
                 {status?.lastError && (
                     <Alert severity="warning" sx={{ mb: 2 }} variant="outlined">
-                        {String(status.lastError)}
+                        <LinkProblem text={String(status.lastError)} />
                     </Alert>
                 )}
 
@@ -577,7 +587,7 @@ export default function EdgeSyncPage() {
 
                 {etp?.lastError && (
                     <Alert severity="warning" sx={{ mb: 2 }} variant="outlined">
-                        {String(etp.lastError)}
+                        <LinkProblem text={String(etp.lastError)} />
                     </Alert>
                 )}
 

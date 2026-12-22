@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useId, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
     Area, Bar, BarChart, Brush, CartesianGrid, Cell, ComposedChart, LabelList, Legend, Line, Pie, PieChart,
     ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
-import api, { getPowerPlantProfile } from '../api';
+import api, { getPowerPlantProfile, getPowerPlantSeries } from '../api';
+import { withHistoryGaps } from '../telemetry';
+import { RUNNING_STATES } from './powerPlant';
 import { usePowerPlant } from '../hooks/usePowerPlant';
 import { makeEnerTwinDemo } from './enertwinDemo';
 import EnergyDashboard from './EnergyDashboard';
@@ -432,6 +434,22 @@ const packOperations = [
     ['TRIP OUT', 'Trip Out', '#f2cc0c'], ['CASING', 'Casing', '#913fd0'],
 ];
 
+/** The same three quantities from the generator controller's own history, for when the energy historian has none. */
+function ControllerTrend({ slot, period }) {
+    const [rows, setRows] = useState(null);
+    useEffect(() => {
+        if (!(period.stop > period.start)) return undefined;      // the first result has not arrived yet
+        let active = true;
+        getPowerPlantSeries(slot, null, { start: new Date(period.start).toISOString(), stop: new Date(period.stop).toISOString() })
+            .then(found => { if (active) setRows(withHistoryGaps(found.map(row => ({ ...row, timestamp: Date.parse(row.time) }))).map(row => ({ ...row, t: row.timestamp }))); });
+        return () => { active = false; };
+    }, [slot, period.start, period.stop]);
+    const lines = [['active_power_in_use', 'Active Power', 'kW'], ['react_power_in_use', 'Reactive Power', 'kvar'], ['generator_current', 'Current', 'A']]
+        .map(([key, name, unit], i) => ({ key, name, unit, color: packColors[i] })).filter(({ key }) => rows?.some(row => Number.isFinite(row[key])));
+    if (!lines.length) return <p className="pp-empty">{rows ? 'No recorded electrical trend for this Powerpack' : 'Loading…'}</p>;
+    return <div className="pp-chart"><UnitStack rows={rows} format="HH:mm" lines={lines} /></div>;
+}
+
 function PowerpackView({ doc, result, demoMode }) {
     const slot = `gs${doc.uid.slice(-1)}`;
     const { generators } = usePowerPlant();
@@ -483,13 +501,15 @@ function PowerpackView({ doc, result, demoMode }) {
         ['Coolant Temp.', liveNumber('engine_coolant_temp_c', 'coolant_temp'), '°C'],
         ['Fuel Level', liveNumber('fuel_level_pct', 'fuel_level'), '%'],
     ];
+    // The energy historian is a separate database. Without it, the controller's own live readings are shown rather than nothing.
+    const state = live && generator.state !== 'unknown' ? generator.state : null;
     const top = [
-        [`PP${doc.uid.slice(-1)} Live Status`, online == null
+        [`PP${doc.uid.slice(-1)} Live Status`, online == null && state ? (RUNNING_STATES.includes(state) ? 'Online' : 'Stopped') : online == null
             ? generator?.configured === false ? 'Not configured' : generator && !generator.connected ? 'Offline' : 'Unknown'
             : online ? 'Online' : 'Stopped'],
-        ['Active Power', fmt(stat('B'), 'kW', 1)],
-        ['Reactive Power', fmt(stat('C'), 'kvar', 1)],
-        ['Current', fmt(stat('D'), 'A', 1)],
+        ['Active Power', fmt(stat('B') ?? liveNumber('active_power_in_use'), 'kW', 1)],
+        ['Reactive Power', fmt(stat('C') ?? liveNumber('react_power_in_use'), 'kvar', 1)],
+        ['Current', fmt(stat('D') ?? liveNumber('average_current', 'generator_current'), 'A', 1)],
     ];
     return <div className="pp-dashboard">
         <div className="pp-upper">
@@ -497,29 +517,16 @@ function PowerpackView({ doc, result, demoMode }) {
                 <div className="pp-live-stats">{top.map(([label, value]) => <section className="pp-panel pp-live-stat" key={label}>
                     <h2>{label}</h2><strong className={value === 'Online' ? 'pp-ok' : ''}>{value}</strong>
                 </section>)}</div>
-                <section className="pp-panel pp-trend"><h2>Electrical Parameters Trend</h2>
-                    {rows.length ? <><div className="pp-chart"><ResponsiveContainer width="100%" height="100%">
-                        <ComposedChart data={rows} margin={{ top: 8, right: 58, bottom: 0, left: 5 }}>
-                            <CartesianGrid stroke="#354156" /><XAxis dataKey="t" type="number" domain={['dataMin', 'dataMax']}
-                                tickFormatter={value => formatDate(value, 'HH:mm')} stroke="#d8d9da" fontSize={11} />
-                            <YAxis yAxisId="power" stroke={packColors[0]} fontSize={11} width={48} />
-                            <YAxis yAxisId="reactive" orientation="right" stroke={packColors[1]} fontSize={11} width={48} />
-                            <YAxis yAxisId="current" orientation="right" stroke={packColors[2]} fontSize={11} width={45} mirror />
-                            <Tooltip labelFormatter={value => formatDate(value, 'DD MMM HH:mm:ss')}
-                                contentStyle={{ background: '#182337', border: '1px solid #354156' }} />
-                            {trendRefs.map((item, index) => item && <Line key={item.ref} dataKey={String(index)}
-                                name={['Active Power (kW)', 'Reactive Power (kvar)', 'Current (A)'][index]}
-                                yAxisId={['power', 'reactive', 'current'][index]} stroke={packColors[index]}
-                                dot={false} connectNulls={false} isAnimationActive={false} />)}
-                        </ComposedChart></ResponsiveContainer></div><div className="pp-legend">{['Active Power (kW)', 'Reactive Power (kvar)', 'Current (A)'].map((label, index) =>
-                            <span key={label}><i style={{ background: packColors[index] }} />{label}</span>)}</div></>
-                        : <p className="pp-empty">No recorded electrical trend for this Powerpack</p>}
+                <section className="pp-panel pp-trend"><h2>Electrical Parameters Trend{!demoMode && <Link className="pp-live-link" to={`/engine/${doc.uid.slice(-1)}`}>Engine details and trends</Link>}</h2>
+                    {rows.length ? <div className="pp-chart"><UnitStack rows={rows} format="HH:mm" lines={trendRefs.map((item, index) => item && { key: String(index),
+                        name: ['Active Power', 'Reactive Power', 'Current'][index], unit: ['kW', 'kvar', 'A'][index], color: packColors[index] }).filter(Boolean)} /></div>
+                        : demoMode ? <p className="pp-empty">No recorded electrical trend for this Powerpack</p> : <ControllerTrend slot={slot} period={result.period} />}
                 </section>
             </div>
             <div className="pp-summary">
                 {[["Real Energy", energy == null ? 'Unavailable' : fmt(energy / 1000, 'MWh', 2), 'blue'],
                     ['Diesel Consumed', 'Unavailable', 'orange'], ['Efficiency', 'Unavailable', 'green'],
-                    ['Fuel Cost', 'Unavailable', 'mint']].map(([label, value, tone]) => <section key={label} className={`pp-summary-card pp-${tone}`}>
+                    ['Fuel Cost', 'Unavailable', 'mint']].map(([label, value, tone]) => <section key={label} className={`pp-summary-card ${value === 'Unavailable' ? 'is-missing' : `pp-${tone}`}`}>
                     <h2>{label}</h2><small>Selected time range</small><strong>{value}</strong></section>)}
             </div>
         </div>
@@ -563,6 +570,23 @@ const skidValves = [
 ];
 const auxValves = [['KOD Valve', 'LCV-101', 'KOD Valve LCV-101'], ['CF Filter Valve', 'LCV-102'],
     ['Cascade Inlet Valve', 'ESD-101A'], ['Condensate Drain Valve', 'LCV-103']];
+/** One panel per unit over a shared time axis: two units never share a scale. */
+function UnitStack({ rows, lines, xKey = 't', format, dots = false }) {
+    const syncId = useId();
+    return <div className="ra-stack">{lines.map(({ key, name, unit, color }, i) => <div key={key}>
+        <p className="unit-stack-name"><i style={{ background: color }} />{name.replace(/ \([^)]*\)$/, '')} <small>{unit}</small></p>
+        <ResponsiveContainer width="100%" height="100%"><ComposedChart data={rows} syncId={syncId} syncMethod={xKey === 't' ? 'value' : 'index'} margin={{ top: 4, right: 12, left: 0, bottom: 0 }}>
+            <CartesianGrid stroke="#354156" vertical={false} />
+            <XAxis dataKey={xKey} {...(xKey === 't' ? { type: 'number', scale: 'time', domain: ['dataMin', 'dataMax'], tickFormatter: t => formatDate(t, format) } : {})}
+                hide={i < lines.length - 1} height={20} minTickGap={30} tick={{ fill: '#cdd3df', fontSize: 11 }} />
+            <YAxis width={52} tickCount={3} domain={['auto', 'auto']} tick={{ fill: '#cdd3df', fontSize: 11 }} />
+            <Tooltip contentStyle={{ background: '#161d2a', border: '1px solid #354156' }} itemStyle={{ color: '#f4f5f5' }} formatter={v => [`${Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 })} ${unit}`, name]}
+                labelFormatter={t => (xKey === 't' ? formatDate(t, 'DD MMM HH:mm:ss') : t)} />
+            <Line dataKey={key} name={name} stroke={color} strokeWidth={2} dot={dots} connectNulls={false} isAnimationActive={false} />
+        </ComposedChart></ResponsiveContainer>
+    </div>)}</div>;
+}
+
 const skidTrends = [
     ['B', 'Gas flow (m³/h)', '#28ce50', 'm³/h'],
     ['A', 'Active power (kW)', '#5794f2', 'kW'],
@@ -581,22 +605,7 @@ function SkidTrend({ panel, period, correctedQueries }) {
     const spacing = Math.ceil((period.stop - period.start) / 640 / 1000) * 1000;
     const data = rows.flatMap((row, i) => i && row.t - rows[i - 1].t > spacing * 1.5
         ? [{ t: rows[i - 1].t + spacing }, row] : [row]);
-    return <><div className="skid-plot"><ResponsiveContainer>
-        <ComposedChart data={data} margin={{ top: 8, right: 8, left: 4, bottom: 4 }}>
-            <CartesianGrid stroke="#354156" />
-            <XAxis dataKey="t" type="number" scale="time" domain={['dataMin', 'dataMax']} tickFormatter={t => formatDate(t, 'HH:mm')} tick={{ fill: '#cdd3df', fontSize: 11 }} />
-            {series.map(({ key, unit, color }) => <YAxis key={key} yAxisId={key} width={45}
-                orientation={key === 'B' ? 'left' : 'right'} tick={{ fill: color, fontSize: 10 }}
-                label={{ value: unit, angle: -90, fill: color, fontSize: 10, position: key === 'B' ? 'insideLeft' : 'insideRight' }} />)}
-            <Tooltip contentStyle={{ background: '#161d2a', color: '#fff' }}
-                labelFormatter={t => formatDate(t, 'DD MMM HH:mm:ss')}
-                formatter={(v, n) => [v + ' ' + series.find(s => s.name === n)?.unit, n]} />
-            <Legend />
-            {series.map(({ key, name, color }) => <Line key={key} yAxisId={key} dataKey={key} name={name}
-                stroke={color} strokeWidth={2} dot={data.length < 3} connectNulls={false} isAnimationActive={false} />)}
-            {data.length > 2 && <Brush dataKey="t" height={19} stroke="#71839c" fill="#172030" tickFormatter={t => formatDate(t, 'HH:mm')} />}
-        </ComposedChart>
-    </ResponsiveContainer></div>
+    return <><div className="skid-plot"><UnitStack rows={data} format="HH:mm" dots={data.length < 3} lines={series.map(({ key, name, unit, color }) => ({ key, name, unit, color }))} /></div>
     {series.length < 3 && <small className="skid-note">Unavailable: {skidTrends.filter(([ref]) => !series.some(s => s.key === ref)).map(([, name]) => name).join(', ')}</small>}</>;
 }
 
@@ -620,7 +629,7 @@ export function GasSkidView({ result }) {
     };
     const valve = (id, ref, [label, tag, field]) => {
         const feedback = correctedQueries ? value(id, ref, field || label) : null;
-        return <div className={`skid-card skid-${feedback === 1 ? 'green' : feedback === 0 ? 'red' : 'yellow'}`} key={label}>
+        return <div className={`skid-card skid-${feedback === 1 ? 'green' : feedback === 0 ? 'red' : 'missing'}`} key={label}>
             <h3>{label}{tag && <small>{tag}</small>}</h3>
             <strong>{feedback === 1 ? 'OPEN' : feedback === 0 ? 'CLOSE' : 'UNKNOWN'}</strong>
         </div>;
@@ -682,22 +691,8 @@ function DgbPreviewBars({ saved = false }) {
 }
 
 function DgbPreviewTrend() {
-    return <div className="dgb-plot"><ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={dgbHours} margin={{ top: 8, right: 3, bottom: 1 }}>
-            <CartesianGrid stroke="#343740" />
-            <XAxis dataKey="hour" tick={dgbTick} interval="preserveStartEnd" minTickGap={16} />
-            <YAxis yAxisId="flow" tick={dgbTick} domain={[0, 80]} width={52}
-                label={{ value: 'Gas flow (m³/h)', angle: -90, position: 'insideLeft', fill: '#e4e7eb', fontSize: 11 }} />
-            <YAxis yAxisId="pressure" tick={dgbTick} orientation="right" domain={[0, 300]} width={55}
-                label={{ value: 'Pressure (psi)', angle: 90, position: 'insideRight', fill: '#e4e7eb', fontSize: 11 }} />
-            <Tooltip contentStyle={dgbTooltip} itemStyle={{ color: '#f4f5f5' }} />
-            <Legend />
-            <Area yAxisId="flow" dataKey="flow" name="Gas Flow (m³/h)" type="monotone" stroke="#00e68a"
-                fill="#00cd83" fillOpacity={0.16} strokeWidth={3} isAnimationActive={false} />
-            <Line yAxisId="pressure" dataKey="pressure" name="Skid Outlet Pressure (psi)" type="monotone"
-                stroke="#00c6ed" strokeWidth={3} dot={false} isAnimationActive={false} />
-        </ComposedChart>
-    </ResponsiveContainer></div>;
+    return <div className="dgb-plot"><UnitStack rows={dgbHours} xKey="hour" lines={[{ key: 'flow', name: 'Gas flow', unit: 'm³/h', color: '#00e68a' },
+        { key: 'pressure', name: 'Skid outlet pressure', unit: 'psi', color: '#00c6ed' }]} /></div>;
 }
 
 function DgbSavingsView({ result, variables, doc, demoMode }) {
@@ -718,7 +713,7 @@ function DgbSavingsView({ result, variables, doc, demoMode }) {
         : `${unit === '₹' ? '₹' : ''}${value.toLocaleString('en-IN', { maximumFractionDigits: 1 })}${unit !== '₹' ? ` ${unit}` : ''}`;
     const noChart = 'No verified time-series data for this period';
     return <div className="dgb-dashboard">
-        <div className="dgb-stat-row">{dgbStats.map(([label, ref, unit, color], index) => <section className={`dgb-stat dgb-${color}`} key={label}>
+        <div className="dgb-stat-row">{dgbStats.map(([label, ref, unit, color], index) => <section className={`dgb-stat ${(demoMode ? dgbPreview[index] : result.synthetic ? null : figure(ref)) == null ? 'is-missing' : `dgb-${color}`}`} key={label}>
             <h2>{label}</h2><strong>{format(demoMode ? dgbPreview[index] : result.synthetic ? null : figure(ref), unit)}</strong></section>)}</div>
         <div className="dgb-chart-row">
             <section className="dgb-panel"><h2>DGB Fuel Substitution</h2>
@@ -740,9 +735,9 @@ function DgbSavingsView({ result, variables, doc, demoMode }) {
             <section className="dgb-panel"><h2>Calculation Notes</h2><div className="dgb-notes">
                 <p>Gross diesel cost avoided excludes gas purchase cost.</p>
                 <p>CO₂ avoided is an estimate using configured emission factors.</p>
-                <p>Factors: gas {factor('gas_energy_kWh_per_m3') ?? '—'} kWh/m³; diesel {factor('diesel_kWh_per_L') ?? '—'} kWh/L;
-                    diesel price ₹{factor('dieselCost_per_L') ?? '—'}/L; diesel CO₂ {factor('dieselCO2_kg_per_L') ?? '—'} kg/L;
-                    gas CO₂ {factor('gasCO2_kg_per_m3') ?? '—'} kg/m³.</p>
+                <p>Factors: gas {factor('gas_energy_kWh_per_m3') ?? '--'} kWh/m³; diesel {factor('diesel_kWh_per_L') ?? '--'} kWh/L;
+                    diesel price ₹{factor('dieselCost_per_L') ?? '--'}/L; diesel CO₂ {factor('dieselCO2_kg_per_L') ?? '--'} kg/L;
+                    gas CO₂ {factor('gasCO2_kg_per_m3') ?? '--'} kg/m³.</p>
                 {!demoMode && <p>Fuel counters and historian units require commissioning verification.</p>}
             </div></section>
         </div>

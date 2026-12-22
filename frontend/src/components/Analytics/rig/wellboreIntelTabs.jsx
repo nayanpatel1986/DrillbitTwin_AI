@@ -8,7 +8,7 @@ import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, LineCh
     Tooltip, XAxis, YAxis, LabelList } from 'recharts';
 import { Activity, AlertTriangle, CheckCircle2, CircleDot, Cog, Download, Droplets, Filter, Gauge, Layers, Link2, MinusCircle, ShieldCheck, ShieldAlert,
     Target, TrendingDown, Waves, Wind, XCircle, Zap } from 'lucide-react';
-import { C, NA, Panel, TimeChart, Table, U, useUnit } from './drillstringTabs';
+import { heat, useBox, C, NA, Panel, TimeChart, Table, U, useUnit } from './drillstringTabs';
 import { downloadWellboreCsv, useEffective } from './rigApi';
 import { fmt, fmtMs, fmtTime, isNum, tickTime, mul } from './format';
 import './drillstring.css';
@@ -437,29 +437,31 @@ function Balance({ data, du, rows, domain, span, u }) {
 function PsdChart({ psd, u }) {
     const fs = Math.max(10, Math.round(10 * u));
     if (!psd) return <NA>No particle-size distribution recorded. Enter a lab/shaker PSD in Configure › Records › Cuttings PSD.</NA>;
-    const max = Math.max(...psd.bins.map(b => b.pct));
     return <ResponsiveContainer width="100%" height="100%"><ComposedChart data={psd.bins} margin={{ top: 4, right: 4, bottom: 10, left: 0 }}>
         <CartesianGrid stroke={GRID} />
         <XAxis dataKey="size_um" scale="log" type="number" domain={['dataMin', 'dataMax']} ticks={psd.bins.filter((_, i) => i % 2 === 0).map(b => b.size_um)} tick={{ fill: AXIS, fontSize: fs }} stroke={GRID}
             label={{ value: 'Particle Size (µm, log)', position: 'insideBottom', offset: -4, fill: AXIS, fontSize: fs }} />
-        <YAxis yAxisId="l" width={34 * u} tick={{ fill: AXIS, fontSize: fs }} stroke={GRID} label={{ value: '% by mass', angle: -90, position: 'insideLeft', fill: AXIS, fontSize: fs, dx: 8, style: { textAnchor: 'middle' } }} />
-        <YAxis yAxisId="r" orientation="right" width={30 * u} domain={[0, 100]} tick={{ fill: AXIS, fontSize: fs }} stroke={GRID} />
+        <YAxis yAxisId="l" width={34 * u} domain={[0, 100]} tick={{ fill: AXIS, fontSize: fs }} stroke={GRID} label={{ value: '% by mass', angle: -90, position: 'insideLeft', fill: AXIS, fontSize: fs, dx: 8, style: { textAnchor: 'middle' } }} />
         <Tooltip contentStyle={TIP} labelFormatter={v => `${v} µm`} formatter={(v, n) => [`${fmt(v, 1)} %`, n]} isAnimationActive={false} />
-        <Scatter yAxisId="l" dataKey="pct" name="Fraction" isAnimationActive={false}>{psd.bins.map(b => { const f = b.pct / max; return <Cell key={b.size_um} fill={`hsl(${240 - 240 * f}, 85%, 55%)`} />; })}</Scatter>
-        <Line yAxisId="l" dataKey="pct" stroke="#5b7390" dot={false} isAnimationActive={false} name="Fraction (%)" />
-        <Line yAxisId="r" dataKey="cum" stroke={C.green} strokeDasharray="4 3" dot={false} isAnimationActive={false} name="Cumulative (%)" />
+        <Scatter yAxisId="l" dataKey="pct" name="Fraction" fill="#38bdf8" isAnimationActive={false} />
+        <Line yAxisId="l" dataKey="pct" stroke="#38bdf8" dot={false} isAnimationActive={false} name="Fraction (%)" />
+        <Line yAxisId="l" dataKey="cum" stroke={C.green} strokeDasharray="4 3" dot={false} isAnimationActive={false} name="Cumulative (%)" />
     </ComposedChart></ResponsiveContainer>;
 }
 
 function Heatmap({ hm, u, data }) {
-    const fs = Math.max(9, Math.round(10 * u));
     if (!hm) return <NA>{data.inputs.cleaning_missing ? `Needs ${data.inputs.cleaning_missing}.` : 'No drilling samples with complete hydraulics inputs in this period.'}</NA>;
-    const W = 420, H = 180, L = 40, R = 48, T = 6, B = 20;
+    return <HeatDrawing hm={hm} u={u} data={data} />;
+}
+function HeatDrawing({ hm, u, data }) {
+    const fs = Math.max(11, Math.round(10 * u));
+    const [box, W, H] = useBox(420, 180);
+    const L = 5 * fs, R = 5.4 * fs, T = 8, B = 1.9 * fs;
     const cw = (W - L - R) / hm.nt, ch = (H - T - B) / hm.nd;
     const max = Math.max(hm.max || 1, data.inputs.targets?.cuttings_max_pct || 0);
-    const col = v => `hsl(${240 - 240 * Math.min(1, v / max)}, 85%, ${45 + 10 * Math.min(1, v / max)}%)`;
+    const col = v => heat(v / max);
     const tt = k => tickTime((hm.t0 + k * hm.dt) * 1000, (hm.nt * hm.dt) * 1000);
-    return <svg viewBox={`0 0 ${W} ${H}`} className="wb-heat" preserveAspectRatio="none" role="img" aria-label="Modelled cuttings concentration by depth and time">
+    return <div ref={box} className="wb-heat"><svg viewBox={`0 0 ${W} ${H}`} className="dp-map-svg" role="img" aria-label="Modelled cuttings concentration by depth and time">
         {hm.grid.map((row, ti) => row.map((v, di) => (isNum(v) ? <rect key={`${ti}-${di}`} x={L + ti * cw} y={T + di * ch} width={cw + 0.4} height={ch + 0.4} fill={col(v)}>
             <title>{`${tt(ti)} · ${fmt(mul(di, hm.dd), 0)}–${fmt((di + 1) * hm.dd, 0)} m MD: ${fmt(v, 2)} %`}</title></rect> : null)))}
         <rect x={L} y={T} width={W - L - R} height={H - T - B} fill="none" stroke="#1e4b7a" />
@@ -468,7 +470,7 @@ function Heatmap({ hm, u, data }) {
         <text x={10} y={(H - B) / 2} transform={`rotate(-90 10 ${(H - B) / 2})`} textAnchor="middle" fill={AXIS} fontSize={fs}>MD (m)</text>
         {Array.from({ length: 20 }, (_, i) => <rect key={i} x={W - R + 12} y={T + ((H - T - B) * i) / 20} width={10} height={(H - T - B) / 20 + 0.5} fill={col(max * (1 - i / 20))} />)}
         <text x={W - R + 24} y={T + 8} fill={AXIS} fontSize={fs - 1}>{fmt(max, 1)}%</text><text x={W - R + 24} y={H - B} fill={AXIS} fontSize={fs - 1}>0%</text>
-    </svg>;
+    </svg></div>;
 }
 
 function Cleaning({ data, du, rows, domain, span, u }) {
@@ -481,7 +483,7 @@ function Cleaning({ data, du, rows, domain, span, u }) {
     return <div className="ds-grid">
         <div className="ds-kpis" style={{ ...KPIROW('repeat(5, minmax(0, 1fr))'), height: U(88) }}>
             <KpiRing icon={Waves} label="Cuttings Concentration" value={fmt(c.cuttings_pct, 2)} unit="%" status={c.cut_level === 'Unknown' && !cur.drilling_now ? 'Not drilling' : `${c.cut_level} · model`} tone={LV_TONE[c.cut_level]} basis={`Limit ${tg.cuttings_max_pct ?? 'not set'} % (${tg.source?.cuttings_max_pct})`} />
-            <KpiRing icon={Wind} label="Annular Velocity (open hole)" value={fmt(cur.av_now, 2)} unit="m/s" status={cur.pumping_now ? `${c.av_level} · min ${tg.av_min_mps ?? '—'}` : 'Pumps off'} tone={cur.pumping_now ? LV_TONE[c.av_level] : 'muted'} basis={`Q ÷ annular area of the slowest open-hole interval; minimum from ${tg.source?.av_min_mps}`} />
+            <KpiRing icon={Wind} label="Annular Velocity (open hole)" value={fmt(cur.av_now, 2)} unit="m/s" status={cur.pumping_now ? `${c.av_level} · min ${tg.av_min_mps ?? '--'}` : 'Pumps off'} tone={cur.pumping_now ? LV_TONE[c.av_level] : 'muted'} basis={`Q ÷ annular area of the slowest open-hole interval; minimum from ${tg.source?.av_min_mps}`} />
             <KpiRing icon={Activity} label="Return Flow" value={ret[0]} unit={ret[1]} status={ret[2]} tone={ret[3]} basis={data.inputs.flow_cal?.ref || 'Paddle % is not a flow rate without a verified calibration'} />
             <KpiRing icon={Layers} label="Pit Volume / Active" value={fmt(c.active_m3, 1)} unit="m³" status={isNum(c.unexplained_m3) ? `Unexplained ${sgn(c.unexplained_m3)}${fmt(c.unexplained_m3, 2)} m³` : 'Tanks not mapped'} tone={c.unexplained_m3 ? 'warn' : isNum(c.active_m3) ? 'ok' : 'muted'} basis="Sum of configured active tanks (measured); transfers / tripping / sensor steps excluded from 'unexplained'" />
             <KpiRing icon={TrendingDown} label="Settling Trend (transport ratio)" value={isNum(c.transport_ratio) ? fmt(c.transport_ratio * 100, 0) : null} unit="%" status={rtT ? `${rtT.dir} (1 h)` : 'Insufficient data'} tone={rtT ? (rtT.dir === 'Decreasing' ? 'warn' : 'ok') : 'muted'} basis="Transport ratio = 1 − slip velocity (Moore) ÷ annular velocity; trend = median of the 2nd half vs 1st half of the last hour" />
@@ -554,7 +556,7 @@ function Hydraulics({ data, du, rows, domain, span, u, fs }) {
                     ['Hydraulic Horsepower (total / bit)', cur.pumping_now && isNum(cur.hhp_total) ? `${fmt(cur.hhp_total, 0)} / ${fmt(cur.hhp_bit, 0)} hp` : '--'],
                     ['HSI / Jet Velocity', cur.pumping_now && isNum(cur.hsi) ? `${fmt(cur.hsi, 2)} hp/in² · ${fmt(cur.jet_velocity_fts * 0.3048, 0)} m/s` : '--'],
                     ['Flow Regime (DP / BHA)', cur.regimes ? `${cur.regimes.drill_pipe || '-'} / ${cur.regimes.bha || '-'}` : '--'],
-                    ['Model vs SPP', dist && dist.measured_psi ? `${fmt((100 * dist.residual_psi) / dist.measured_psi, 1)} % (tol ${tol ?? '—'} %)` : '--',
+                    ['Model vs SPP', dist && dist.measured_psi ? `${fmt((100 * dist.residual_psi) / dist.measured_psi, 1)} % (tol ${tol ?? '--'} %)` : '--',
                         dist && dist.measured_psi && Math.abs((100 * dist.residual_psi) / dist.measured_psi) <= (tol || 10) ? 'tx-ok' : 'tx-warn'],
                 ]} />
             </Panel>
@@ -683,7 +685,7 @@ function Risk({ data, du, domain, span, u, fs }) {
             </Panel>
             <Panel title="Active Risk Events" sub="(surface indicators — verify)">
                 <Table cls="ds-table-tight" head={['Time', 'Event', 'Severity', 'Value', 'Status']}
-                    rows={r.events.map(e => [fmtTime(e.t), <span key="e" title={e.basis}>{e.event}</span>, <span key="s" className={`wb-sev is-${sev[e.severity]}`}>{e.severity}</span>, e.value || '—', e.status])}
+                    rows={r.events.map(e => [fmtTime(e.t), <span key="e" title={e.basis}>{e.event}</span>, <span key="s" className={`wb-sev is-${sev[e.severity]}`}>{e.severity}</span>, e.value || '--', e.status])}
                     empty="No indicator events in the selected period." />
             </Panel>
         </div>

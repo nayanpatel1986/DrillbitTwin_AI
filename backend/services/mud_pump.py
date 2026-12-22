@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from auth.router import get_current_user
+from auth.router import get_current_user, role_of
 from database import get_db
 from db_models import SystemPreference, User
 from services.timescale import TimescaleWrapper
@@ -119,7 +119,7 @@ def get_pump_configuration(pump_id: str, db: Session = Depends(get_db), _: User 
 
 @router.put("/{pump_id}/configuration")
 def save_pump_configuration(pump_id: str, payload: PumpConfiguration, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    if current_user.role not in ("admin", "operator"):
+    if role_of(current_user) not in ("admin", "operator"):
         raise HTTPException(status_code=403, detail="Operator or admin access required")
     pump_id, _ = pump_definition(pump_id)
     key, value = f"mud_pump_config_{pump_id}", json.dumps(payload.dict())
