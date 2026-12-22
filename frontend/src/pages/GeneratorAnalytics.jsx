@@ -104,9 +104,9 @@ function GeneratorSetArt({ state, color }) {
 function Tile({ label, value, sub, tone = '#e2e8f0', title }) {
     return (
         <div className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2" title={title}>
-            <div className="text-[9px] font-black uppercase tracking-[0.14em] text-gray-500">{label}</div>
+            <div className="text-[9px] font-black uppercase tracking-[0.14em] text-slate-400">{label}</div>
             <div className="mt-0.5 font-black leading-tight" style={{ color: tone, fontFamily: DIGI, fontSize: '1.05rem' }}>{value}</div>
-            {sub && <div className="text-[9px] font-bold text-gray-500">{sub}</div>}
+            {sub && <div className="text-[9px] font-bold text-slate-400">{sub}</div>}
         </div>
     );
 }
@@ -122,7 +122,7 @@ function StateTimeline({ timeline }) {
         <div>
             <div className="relative h-9 w-full overflow-hidden rounded-lg border border-white/10 bg-[#0b1220]">
                 {bands.length === 0 && (
-                    <div className="flex h-full items-center justify-center text-[10px] font-bold text-gray-600">
+                    <div className="flex h-full items-center justify-center text-[10px] font-bold text-slate-400">
                         nothing recorded over this period
                     </div>
                 )}
@@ -142,7 +142,7 @@ function StateTimeline({ timeline }) {
                     />
                 ))}
             </div>
-            <div className="mt-1 flex justify-between text-[9px] font-bold text-gray-600">
+            <div className="mt-1 flex justify-between text-[9px] font-bold text-slate-400">
                 {Array.from({ length: ticks + 1 }, (_, i) => {
                     if (startMs === null) return <span key={i}>--</span>;
                     const at = new Date(startMs + (hours * 3600000 * i) / ticks);
@@ -176,7 +176,7 @@ function LoadHistogram({ load }) {
     return (
         <div>
             {!measured && (
-                <div className="py-6 text-center text-[10px] font-bold text-gray-600">
+                <div className="py-6 text-center text-[10px] font-bold text-slate-400">
                     no load readings recorded over this period
                 </div>
             )}
@@ -194,18 +194,18 @@ function LoadHistogram({ load }) {
                             <div key={`${bucket.from}-${bucket.to}`} className="flex flex-1 flex-col items-center justify-end"
                                 style={{ height: '100%' }}
                                 title={`${bucket.from} to ${bucket.to}% load: ${duration(bucket.seconds) ?? '0s'} (${share.toFixed(1)}%)`}>
-                                <div className="text-[8px] font-black text-gray-500" style={{ height: 12 }}>
+                                <div className="text-[8px] font-black text-slate-400" style={{ height: 12 }}>
                                     {share >= 1 ? share.toFixed(0) : ''}
                                 </div>
                                 <div className="w-full rounded-t"
                                     style={{ height, backgroundColor: STATE_VIEW[band].color, opacity: 0.85 }} />
-                                <div className="mt-1 text-[8px] font-bold text-gray-600">{bucket.from}</div>
+                                <div className="mt-1 text-[8px] font-bold text-slate-400">{bucket.from}</div>
                             </div>
                         );
                     })}
                 </div>
             )}
-            <div className="mt-1 text-[9px] font-bold text-gray-600">load %, time-weighted</div>
+            <div className="mt-1 text-[9px] font-bold text-slate-400">load %, time-weighted</div>
         </div>
     );
 }
@@ -259,7 +259,7 @@ export default function GeneratorAnalytics({ id, color }) {
             {/* generator set and the headline numbers */}
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
                 <div className="mb-1 flex items-center justify-between">
-                    <div className="text-[9px] font-black uppercase tracking-[0.16em] text-gray-500">Generator Set</div>
+                    <div className="text-[9px] font-black uppercase tracking-[0.16em] text-slate-400">Generator Set</div>
                     <span className="rounded px-1.5 py-0.5 text-[9px] font-black"
                         style={{ color: STATE_VIEW[state]?.color, backgroundColor: `${STATE_VIEW[state]?.color}26` }}>
                         {STATE_VIEW[state]?.short || 'NO DATA'}
@@ -290,7 +290,7 @@ export default function GeneratorAnalytics({ id, color }) {
                 {/* time in each state + timeline */}
                 <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
                     <div className="mb-2 flex items-center justify-between gap-2">
-                        <div className="text-[9px] font-black uppercase tracking-[0.16em] text-gray-500">
+                        <div className="text-[9px] font-black uppercase tracking-[0.16em] text-slate-400">
                             Operating state, last {hours} hours
                         </div>
                         <div className="flex gap-1">
@@ -321,7 +321,7 @@ export default function GeneratorAnalytics({ id, color }) {
                 {/* energy by period and by activity */}
                 <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                     <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
-                        <div className="mb-2 text-[9px] font-black uppercase tracking-[0.16em] text-gray-500">
+                        <div className="mb-2 text-[9px] font-black uppercase tracking-[0.16em] text-slate-400">
                             Energy generated (rig clock, IST)
                         </div>
                         <div className="grid grid-cols-2 gap-2">
@@ -335,7 +335,7 @@ export default function GeneratorAnalytics({ id, color }) {
                                 <span>Controller energy counter</span>
                                 <span style={{ fontFamily: DIGI }} className="text-gray-200">{kwh(lifetime?.counter_energy_kwh)}</span>
                             </div>
-                            <div className="mt-0.5 text-[9px] font-bold text-gray-600">
+                            <div className="mt-0.5 text-[9px] font-bold text-slate-400">
                                 counted from the controller's own register, across {lifetime?.counter_rollovers ?? 0} rollover(s)
                                 and {lifetime?.counter_resets ?? 0} reset(s). Integrated from active power: {kwh(lifetime?.energy_kwh)}.
                             </div>
@@ -343,7 +343,7 @@ export default function GeneratorAnalytics({ id, color }) {
                     </div>
 
                     <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
-                        <div className="mb-2 text-[9px] font-black uppercase tracking-[0.16em] text-gray-500">
+                        <div className="mb-2 text-[9px] font-black uppercase tracking-[0.16em] text-slate-400">
                             Energy by rig activity, last {hours} hours
                         </div>
                         {activity?.available ? (
@@ -363,13 +363,13 @@ export default function GeneratorAnalytics({ id, color }) {
                                     );
                                 })}
                                 {activity.unattributed_kwh > 0 && (
-                                    <div className="pt-1 text-[9px] font-bold text-gray-600">
+                                    <div className="pt-1 text-[9px] font-bold text-slate-400">
                                         {kwh(activity.unattributed_kwh)} outside any classified activity
                                     </div>
                                 )}
                             </div>
                         ) : (
-                            <div className="py-6 text-center text-[10px] font-bold text-gray-500">
+                            <div className="py-6 text-center text-[10px] font-bold text-slate-400">
                                 {activity?.reason || 'Rig activity is not available for this period.'}
                             </div>
                         )}
@@ -379,10 +379,10 @@ export default function GeneratorAnalytics({ id, color }) {
                 {/* load distribution */}
                 <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
                     <div className="mb-2 flex items-center justify-between">
-                        <div className="text-[9px] font-black uppercase tracking-[0.16em] text-gray-500">
+                        <div className="text-[9px] font-black uppercase tracking-[0.16em] text-slate-400">
                             Load distribution, last {hours} hours
                         </div>
-                        <div className="text-[9px] font-bold text-gray-600">
+                        <div className="text-[9px] font-bold text-slate-400">
                             {load?.observed_s ? `${duration(load.observed_s)} of readings` : ''}
                         </div>
                     </div>

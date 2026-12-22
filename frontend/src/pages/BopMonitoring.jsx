@@ -3,8 +3,10 @@ import { useBopOpcUa } from '../hooks/useBopOpcUa';
 import { Activity, ClipboardList, Gauge, Layers } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, Brush } from 'recharts';
 import { useRealtimeData } from '../hooks/useRealtimeData';
-import { fieldQuality } from '../telemetry';
+import { verifiedPressure } from '../bopPressure';
 import './BopMonitoring.css';
+
+export { verifiedPressure };
 
 const channels = [
     ['Annular Control Pressure', ['AnnularPressure'], '#26d4ef'],
@@ -13,20 +15,6 @@ const channels = [
     ['BOP Test Pressure', [], '#ffc249'],
 ];
 const stack = ['Annular Preventer', 'Pipe Ram', 'Blind Ram', 'Shear Ram'];
-
-export function verifiedPressure(data, keys) {
-    return keys.reduce((found, key) => {
-        if (found) return found;
-        const q = data?._quality?.[key];
-        const value = data?.[key];
-        const timestamp = Date.parse(q?.timestamp);
-        if (q?.api_unit?.toLowerCase() === 'psi' && Number.isFinite(timestamp)
-            && fieldQuality(data, key) === 'LIVE' && typeof value === 'number' && Number.isFinite(value) && value >= 0) {
-            return { value, timestamp };
-        }
-        return null;
-    }, null);
-}
 
 function Box({ title, icon: Icon, children }) {
     return <section className="bop-box"><h2>{Icon && <Icon size={17} aria-hidden="true"/>}{title}</h2>{children}</section>;
@@ -57,7 +45,7 @@ export function BopMonitoringView({ data, section, preview = null, opc }) {
     return <div className="bop-review">
         <div className="bop-stat-row">{channels.map(([label, , color], i) => <div className="bop-stat" key={label} style={{ '--accent': color }}>
             <Gauge size={21} aria-hidden="true"/><div><h3>{label}</h3><strong>{(opc?.pressures?.[['AnnularPressure','ManifoldPressure','AccumulatorPressure','BopTestPressure'][i]] ?? values[i]?.value)?.toLocaleString() ?? (i === 3 && preview ? '2,465' : '—')} <small>psi</small></strong></div>
-        </div>)}<div className="bop-stat" style={{ '--accent': '#53d598' }}><Activity size={21} aria-hidden="true"/><div>
+        </div>)}<div className="bop-stat" style={{ '--accent': preview || timestamps.length || opc?.status === 'Reporting' ? '#53d598' : '#94a3b8' }}><Activity size={21} aria-hidden="true"/><div>
             <h3>Sensor Status</h3><strong>{preview ? 'Demo data' : timestamps.length || opc?.status === 'Reporting' ? 'Reporting' : 'Unknown'}</strong><p>Last verified: {newest}</p>
             {opc && <p>OPC UA: {opc.status}</p>}
         </div></div></div>

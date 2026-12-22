@@ -165,7 +165,7 @@ function PowerPlant({ plant }) {
                 <rect x={x - 44} y="94" width="88" height="6" rx="3" fill="#1e293b" />
                 {g.load != null && <rect x={x - 44} y="94" width={88 * Math.max(0, Math.min(1, g.load / 100))} height="6" rx="3" fill={g.load >= 90 ? '#ef4444' : g.load >= 80 ? '#f59e0b' : g.color} />}
                 <circle cx={x - 30} cy="114" r="4.5" fill={g.st.color} />
-                <text x={x - 21} y="118.5" className="dov-plant-st" style={{ fill: g.st.color }}>{g.st.label}</text>
+                <text x={x - 21} y="118.5" className="dov-plant-st" style={{ fill: g.st.color }}>{g.st.short || g.st.label}</text>
                 <circle cx={x} cy="160" r="33" fill="#0b1620" stroke={c} strokeWidth="2.6" />
                 <text x={x} y="154" textAnchor="middle" className="dov-plant-g" style={{ fill: on ? g.color : '#94a3b8' }}>G</text>
                 <path d={`M ${x - 12} 163 q 6 -9 12 0 t 12 0`} fill="none" stroke={on ? g.color : '#94a3b8'} strokeWidth="2.2" />

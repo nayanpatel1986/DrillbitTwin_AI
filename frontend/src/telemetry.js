@@ -64,7 +64,7 @@ export function withHistoryGaps(rows, minimumGapMs = 10000) {
     const ordered = [...rows].filter(row => Number.isFinite(row.timestamp)).sort((a, b) => a.timestamp - b.timestamp);
     for (const row of ordered) {
         const previous = output[output.length - 1];
-        const threshold = Math.max(minimumGapMs, (row._sample_interval_ms || 0) * 1.5);
+        const threshold = Math.max(minimumGapMs, (row._interval_ms || 0) * 1.5);
         if (previous && row.timestamp - previous.timestamp > threshold) {
             output.push({ ...Object.fromEntries(Object.keys(row).map(key => [key, null])), timestamp: previous.timestamp + 1, _gap: true });
         }

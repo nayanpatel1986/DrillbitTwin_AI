@@ -564,11 +564,11 @@ export default function WellPage() {
               gap: 1,
             }}
           >
-            <MapPin size={22} /> Well Management
+            {onReportsDashboard ? <><FileText size={22} /> Reports</> : <><MapPin size={22} /> Well Management</>}
           </Typography>
           <Typography variant="body2" sx={{ color: "text.secondary", mt: 0.5 }}>
-            Plan, start and complete wells — telemetry, reports and WITSML are
-            scoped to the active well.
+            {onReportsDashboard ? "Drilling and well reports first; the wells they are drawn from are listed below."
+              : "Plan, start and complete wells — telemetry, reports and WITSML are scoped to the active well."}
           </Typography>
         </Box>
         {canWrite && (
@@ -588,7 +588,7 @@ export default function WellPage() {
         )}
       </Box>
 
-      <Paper sx={{ ...paperSx, p: 0, overflow: "hidden" }}>
+      <Paper sx={{ ...paperSx, p: 0, overflow: "hidden", order: onReportsDashboard ? 3 : 0 }}>
         {hasActive ? (
           <Box>
             <Box
@@ -830,7 +830,7 @@ export default function WellPage() {
         )}
       </Paper>
 
-      <Paper sx={paperSx}>
+      <Paper sx={{ ...paperSx, order: onReportsDashboard ? 4 : 0 }}>
         <Box sx={{ p: 2 }}>
           <Typography
             variant="subtitle1"
@@ -1020,7 +1020,7 @@ export default function WellPage() {
         </TableContainer>
       </Paper>
 
-      <Paper sx={{ ...paperSx, px: 1 }}>
+      <Paper sx={{ ...paperSx, px: 1, order: onReportsDashboard ? 1 : 0 }}>
         <Tabs
           value={tab}
           onChange={(e, v) => setTab(v)}
@@ -1054,7 +1054,7 @@ export default function WellPage() {
           />
         </Tabs>
       </Paper>
-      <Box sx={{ mt: -1 }}>
+      <Box sx={{ mt: -1, order: onReportsDashboard ? 2 : 0 }}>
         {onReportsDashboard && tab === 0 && (
           <React.Suspense fallback={null}><AnalyticsReportsSection /></React.Suspense>
         )}

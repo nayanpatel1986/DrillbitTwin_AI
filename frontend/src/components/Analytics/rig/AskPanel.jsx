@@ -144,6 +144,11 @@ export default function AskPanel() {
     const [busy, setBusy] = useState(false);
     const end = useRef(null);
     const st = useApiGet(open ? '/analytics/assistant/status' : null, {}, [open]).data;
+    useEffect(() => {      // opened from the navigation bar, so no button floats over the readings
+        const show = () => setOpen(true);
+        window.addEventListener('open_ask_panel', show);
+        return () => window.removeEventListener('open_ask_panel', show);
+    }, []);
     useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [msgs, busy]);
     const ask = async (text, opts = {}) => {
         const question = (text ?? q).trim();
@@ -159,7 +164,6 @@ export default function AskPanel() {
         finally { setBusy(false); }
     };
     return <>
-        {!open && <button type="button" className="ask-fab" onClick={() => setOpen(true)} title="Ask DrillBit Twin (local, read-only)"><MessageSquare size={16} />Ask DrillBit Twin</button>}
         {open && <aside className="ask-panel" aria-label="Ask DrillBit Twin">
             <header><b>Ask DrillBit Twin</b><button type="button" onClick={() => setOpen(false)} aria-label="Close"><X size={16} /></button></header>
             <div className={`ask-status ${st && !st.llm.available ? 'is-limited' : ''}`}>{st ? (st.llm.available ? `Local model on this PC${st.llm.model ? ` (${st.llm.model})` : ''}` : `LIMITED MODE — ${st.llm.reason}`) : '…'}

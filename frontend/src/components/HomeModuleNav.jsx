@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Home } from 'lucide-react';
+import { Home, Mail, MessageSquare } from 'lucide-react';
 import api from '../api';
 import { enerTwinDashboardTabs, homeModules, moduleForLocation, tabIsActive, tabsFor } from '../homeNavigation';
 import './HomeModuleNav.css';
@@ -36,5 +36,9 @@ export default function HomeModuleNav({ role }) {
                 className={`home-module-tab ${tabIsActive(tab, pathname, search) ? 'is-active' : ''}`}
                 aria-current={tabIsActive(tab, pathname, search) ? 'page' : undefined}>{tab.label}</Link>)}
         </div>}
+        <div className="home-module-actions">
+            <button type="button" onClick={() => window.dispatchEvent(new Event('open_ask_panel'))} title="Ask DrillBit Twin (local, read-only)"><MessageSquare size={16} aria-hidden="true" /><span>Ask DrillBit Twin</span></button>
+            <button type="button" onClick={() => window.dispatchEvent(new Event('open_central_messages'))} title="Open Central Message Centre"><Mail size={16} aria-hidden="true" /><span>Central Messages</span></button>
+        </div>
     </nav>;
 }

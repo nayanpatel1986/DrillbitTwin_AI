@@ -4,6 +4,7 @@ import { Flame, AlertTriangle, Zap, Target, X, RefreshCw, ChevronRight, Activity
 import { useNavigate } from 'react-router-dom';
 import { getRigData, peekRigData, getRigHistory, getRigHistoryOrNull, getRigHistoryRange, getModbusDevices, getPreference, setPreference } from '../api';
 import RadialGauge from '../components/RadialGauge';
+import { BopTiles, PowerPackTiles, PumpTile } from '../components/rigTiles';
 import { availableTelemetry, formatReading, slipsState, withHistoryGaps } from '../telemetry';
 import { ResponsiveGridLayout } from 'react-grid-layout';
 import SinglePointModal from '../components/SinglePointModal';
@@ -554,12 +555,12 @@ export default function ViewerTwin() {
         { id: 'keyParams', i: 'keyParams', type: 'StatusGrid', title: 'KEY PARAMETERS', x: 3, y: 4, w: 4, h: 3, minW: 2, minH: 2, 
           params: [
               { label: 'ROT.RPM', key: 'RPM', color: 'cyan', icon: 'Activity', unit: '' },
-              { label: 'ROT.TORQUE', key: 'Torque', color: 'amber', icon: 'Settings', unit: 'A' },
+              { label: 'ROT.TORQUE', key: 'Torque', color: 'amber', icon: 'Settings', unitKey: 'Torque_UNIT', unit: '' },
               { label: 'Air Pressure', key: 'rap', color: 'violet', icon: 'Zap', unit: 'psi' },
               { label: 'TLP TORQUE', key: 'Pipe Torque', color: 'rose', icon: 'Settings', unit: 'ft-lbf', defaultMax: 5000 },
               { label: 'TRIP TANK', key: 'TripTank1', color: 'rose', unit: 'm³', defaultMax: 20 },
               { label: 'TOTAL VOL.', key: 'TotalVolume', color: 'blue', unit: 'm³', defaultMax: 800 },
-              { label: 'GAIN/LOSS', key: 'GainLoss', color: 'amber', unit: 'bbl', defaultMax: 50 },
+              { label: 'GAIN/LOSS', key: 'GainLoss', color: 'amber', unitKey: 'GainLoss_UNIT', unit: '', defaultMax: 50 },
               { label: 'FLOW IN', key: 'FlowRate', color: 'sky', unit: 'gpm', defaultMax: 1200 },
               { label: 'FLOW OUT', key: 'FlowOutPercent', color: 'emerald', unit: '%', defaultMax: 100 }
           ]
@@ -576,7 +577,6 @@ export default function ViewerTwin() {
         }
     ];
 
-    console.log("= MISSION CONTROL UI v22 ACTIVE");
     
     const [widgets, setWidgets] = useState(() => viewerTwinCache.widgets || defaultWidgets);
     const isLayoutLoadedRef = useRef(false);
@@ -772,19 +772,6 @@ export default function ViewerTwin() {
     const pump1Status = spm1 > 0 ? "ON" : "OFF";
     const pump2Status = spm2 > 0 ? "ON" : "OFF";
 
-    // Power Pack Engines Status
-    const powerPacks = [1, 2, 3, 4].map(id => {
-        const rawRpm = data[`PP${id}_RPM`] ?? null;
-        const rpm = rawRpm == null ? null : Math.floor(rawRpm);
-        return {
-            id,
-            name: `Eng ${id}`,
-            rpm,
-            isOn: rpm > 500,
-        };
-    });
-
-    const activeEngines = powerPacks.filter(p => p.isOn).length;
 
     // GG Live Alarm Scanner GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG
     // Scans all stored alarm configs and checks current data values.
@@ -923,11 +910,13 @@ export default function ViewerTwin() {
                             <button type="button" className="rounded bg-cyan-500 px-2 py-1 font-bold text-slate-950" onClick={() => { if (!customTrendStart || !customTrendEnd || Date.parse(customTrendStart) >= Date.parse(customTrendEnd)) { setCustomTrendError('Choose a valid start and end time.'); return; } setCustomTrendError(''); setCustomTrendRange({ start: customTrendStart, end: customTrendEnd }); }}>Apply</button>
                             {customTrendError && <span role="alert" className="text-rose-400">{customTrendError}</span>}
                         </div>}
-                        <div className="min-h-0 flex-1 overflow-y-auto px-1">
+                        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1">
                             {metrics.filter(metric => visibleDrillingTrends[metric.key]).map(metric => {
                                 const latest = [...drillingTrendData].reverse().find(point => point[metric.key] != null);
-                                return <div key={metric.key} className="relative flex h-14 min-h-14 items-center gap-1 border-b border-white/5">
-                                    <span className="w-20 shrink-0 truncate text-[10px] font-bold uppercase text-slate-300" title={metric.label}>{metric.label}</span>
+                                const seen = drillingTrendData.map(point => point[metric.key]).filter(v => typeof v === 'number' && Number.isFinite(v));
+                                return <div key={metric.key} className="relative flex min-h-[64px] flex-1 items-center gap-2 border-b border-white/5">
+                                    <span className="flex w-28 shrink-0 flex-col leading-tight" title={metric.label}><b className="truncate text-[11px] text-slate-200">{metric.label}</b>
+                                        <span className="text-[9px] tabular-nums text-slate-400">{seen.length ? `${formatReading(Math.min(...seen), 1)} to ${formatReading(Math.max(...seen), 1)}` : 'no data'}</span></span>
                                     <div className="h-full min-w-0 flex-1">
                                         <ResponsiveContainer width="100%" height="100%">
                                             <LineChart data={drillingTrendData} margin={{ top: 7, right: 0, bottom: 7, left: 0 }}>
@@ -939,7 +928,7 @@ export default function ViewerTwin() {
                                             </LineChart>
                                         </ResponsiveContainer>
                                     </div>
-                                    <span className="w-10 shrink-0 text-right text-[10px] font-bold tabular-nums" style={{ color: metric.color }} title="Latest recorded value in selected range">{latest ? formatReading(latest[metric.key], 1) : '--'}</span>
+                                    <span className="w-20 shrink-0 text-right text-[11px] font-bold tabular-nums text-white" title="Latest recorded value in selected range">{latest ? formatReading(latest[metric.key], 1) : '--'} <small className="font-semibold text-slate-400">{metric.unit}</small></span>
                                 </div>;
                             })}
                             {!metrics.some(metric => visibleDrillingTrends[metric.key]) && <div className="p-3 text-xs text-slate-400">Choose parameters using settings.</div>}
@@ -1079,13 +1068,13 @@ export default function ViewerTwin() {
                         )}
 
                         <div className={`grid ${gridClass} gap-1 h-full pb-0.5 px-0.5`}>
-                            {(w.params || []).map((p, idx) => {
+                            {(w.params || []).map((item, idx) => {
+                                const p = item.unitKey && data[item.unitKey] ? { ...item, unit: data[item.unitKey] } : item;
                                 let val = typeof data[p.key] === 'number' ? data[p.key] : null;
                                 if (val == null && p.fallbackKey && typeof data[p.fallbackKey] === 'number') {
                                     val = data[p.fallbackKey];
                                 }
-                                const colorMap = { cyan: 'text-cyan-400', amber: 'text-amber-500', emerald: 'text-emerald-400', violet: 'text-violet-400', rose: 'text-rose-400', sky: 'text-sky-400', blue: 'text-blue-400', pink: 'text-pink-400', teal: 'text-teal-400' };
-                                const colorClass = colorMap[p.color] || 'text-cyan-400';
+                                const colorClass = 'text-white';   // colour is reserved for configured alarms
                                 const alarmClass = getAlarmColorClass(val, p.key, colorClass);
                                 const paramLabel = p.label;
                                 const sourceUnit = p.unit;
@@ -1117,9 +1106,9 @@ export default function ViewerTwin() {
                                             {(!p.type && paramUnit) && <button type="button" title={getUnitFamily(sourceUnit).length > 1 ? 'Change display unit' : ''} onClick={event => { event.stopPropagation(); if (getUnitFamily(sourceUnit).length > 1) setActiveUnitMenu(p.key); }} className={`text-[10px] font-bold uppercase tracking-wide ${getUnitFamily(sourceUnit).length > 1 ? 'cursor-pointer text-cyan-300 hover:text-white' : 'cursor-default text-gray-500'}`}>{paramUnit}</button>}
                                         </div>
                                         {activeUnitMenu === p.key && <UnitMenu sourceUnit={sourceUnit} value={paramUnit} onChange={unit => updateDisplayUnit(p.key, unit)} onClose={() => setActiveUnitMenu(null)} />}
-                                        <div className="relative z-10 mt-1 w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-                                            <div className={`${colorClass.replace('text-', 'bg-')} h-full rounded-full transition-all duration-700`} style={{ width: `${Math.max(0, fillPercent)}%` }} />
-                                        </div>
+                                        {sourceUnit === '%' && <div className="relative z-10 mt-1 w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                                            <div className="bg-sky-400 h-full rounded-full transition-all duration-700" style={{ width: `${val == null ? 0 : fillPercent}%` }} />
+                                        </div>}
                                         {/* Hover hint */}
                                         <div className="absolute bottom-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity">
                                             <svg width="10" height="10" viewBox="0 0 24 24" fill="#6B7280"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" stroke="#6B7280" strokeWidth="2" fill="none"/></svg>
@@ -1134,6 +1123,7 @@ export default function ViewerTwin() {
                 if (w.id === 'twinstop') {
                     const rawHeight = data.BlockPosition || data.BLOCK_POS || data.BLOCK_HEIGHT || 0;
                     const bh = data.BlockPosition || data.BLOCK_HEIGHT || 0;
+                    const hasBlockHeight = [data.BlockPosition, data.BLOCK_POS, data.BLOCK_HEIGHT].some(v => typeof v === 'number' && Number.isFinite(v));
                     const hasValidBh = Number.isFinite(bh) && bh > 0;
                     const crownLimit = data.Crownomatic || 0;
                     const floorLimit = data.Flooromatic || 0;
@@ -1279,7 +1269,7 @@ export default function ViewerTwin() {
                                     })}
 
                                     {/* Traveling Block (Moving) */}
-                                    <g style={{ transform: `translateY(${travelY}px)`, transition: 'transform 0.5s ease-out' }}>
+                                    {hasBlockHeight && <g style={{ transform: `translateY(${travelY}px)`, transition: 'transform 0.5s ease-out' }}>
                                         <line x1="85" y1="-10" x2="85" y2="10" stroke="#94a3b8" strokeWidth="1.5" />
                                         <line x1="115" y1="-10" x2="115" y2="10" stroke="#94a3b8" strokeWidth="1.5" />
                                         <rect x="75" y="0" width="50" height="25" rx="6" fill="#f59e0b" stroke="#92400e" strokeWidth="1.5" className="shadow-lg" />
@@ -1295,7 +1285,8 @@ export default function ViewerTwin() {
                                                 {formatReading(data.BlockPosition ?? data.BLOCK_POS ?? data.BLOCK_HEIGHT ?? null, 2)}m
                                             </text>
                                         </g>
-                                    </g>
+                                    </g>}
+                                    {!hasBlockHeight && <text x="100" y="165" textAnchor="middle" fill="#cbd5e1" fontSize="12" fontWeight="700">No block height</text>}
 
                                     {/* Drill Floor / Base Line */}
                                     <line x1="25" y1="280" x2="175" y2="280" stroke="#1e293b" strokeWidth="6" strokeLinecap="round" />
@@ -1381,41 +1372,9 @@ export default function ViewerTwin() {
                 return (
                     <div className="flex flex-col h-full min-h-0 px-1 gap-1.5 overflow-y-auto">
                         <div className="flex gap-2 shrink-0">
-                            {[
-                                { id: 1, spm: spm1Val, spmKey: 'MP1_SPM' },
-                                { id: 2, spm: spm2Val, spmKey: 'MP2_SPM' },
-                            ].map(({ id, spm, spmKey }) => {
-                                const isOn = spm > 0;
-                                const cardBgBorder = isOn
-                                    ? 'bg-emerald-500/10 border-emerald-500/30 shadow-[inset_0_0_12px_rgba(16,185,129,0.05)] shadow-emerald-500/5'
-                                    : 'bg-red-500/10 border-red-500/30 shadow-[inset_0_0_12px_rgba(239,68,68,0.03)] shadow-red-500/5';
-                                const dotStyle = isOn
-                                    ? 'bg-emerald-500 shadow-[0_0_10px_#10b981]'
-                                    : 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]';
-                                const statusStyle = isOn ? 'text-emerald-400 font-bold' : 'text-red-400 font-bold';
-                                const spmAlarm = getAlarmColorClass(spm, spmKey, isOn ? 'text-emerald-400' : 'text-gray-400/80');
-
-                                return (
-                                    <div
-                                        key={id}
-                                        className={`flex-1 p-2.5 rounded-xl border flex items-center gap-3 transition-all duration-500 shadow-inner ${canConfigure ? 'cursor-pointer hover:brightness-110' : 'cursor-default'} ${cardBgBorder}`}
-                                        onClick={canConfigure ? () => setActiveConfigParam({ paramKey: spmKey, label: `PUMP ${id} SPM`, unit: 'spm', defaultMax: 120 }) : undefined}
-                                    >
-                                        <div className="relative">
-                                            <div className={`w-2.5 h-2.5 rounded-full ${dotStyle}`}></div>
-                                            {isOn && <div className="absolute inset-0 w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping opacity-40" />}
-                                        </div>
-                                        <div className="flex flex-col">
-                                            <span className="text-xs font-black uppercase tracking-widest text-white/60">PUMP {id}</span>
-                                            <span className={`text-sm font-black uppercase ${statusStyle}`}>{spm == null ? 'UNKNOWN' : isOn ? 'Active' : 'OFF'}</span>
-                                        </div>
-                                        <div className="ml-auto flex items-baseline gap-1">
-                                            <span className={`text-4xl font-sans tabular-nums font-black transition-all ${spmAlarm}`}>{formatReading(spm, 0)}</span>
-                                            <span className="text-[10px] font-black uppercase text-gray-400">spm</span>
-                                        </div>
-                                    </div>
-                                );
-                            })}
+                            {[[1, spm1Val, 'MP1_SPM'], [2, spm2Val, 'MP2_SPM']].map(([id, spm, spmKey]) => <PumpTile key={id} id={id} spm={spm}
+                                valueClass={getAlarmColorClass(spm, spmKey, '')}
+                                onClick={canConfigure ? () => setActiveConfigParam({ paramKey: spmKey, label: `PUMP ${id} SPM`, unit: 'spm', defaultMax: 120 }) : undefined} />)}
                         </div>
 
                         <div className="flex gap-2 shrink-0">
@@ -1437,11 +1396,11 @@ export default function ViewerTwin() {
                             onClick={canConfigure ? () => setActiveConfigParam({ paramKey: 'STP_PRS', label: 'STANDPIPE PRESSURE', unit: 'psi', defaultMax: 5000 }) : undefined}
                         >
                             {activeUnitMenu === 'STP_PRS' && <UnitMenu sourceUnit="psi" value={pressureUnit} onChange={unit => updateDisplayUnit('STP_PRS', unit)} onClose={() => setActiveUnitMenu(null)} />}
-                            {pressure > 3000 && <div className="absolute inset-x-0 bottom-0 h-1/2 bg-sky-500/5 animate-pulse" />}
+
                             <div className="flex justify-between items-center mb-1 relative z-10 min-w-0">
                                 <span className="text-[10px] sm:text-[11px] text-gray-400 font-black uppercase tracking-[0.18em] truncate">STANDPIPE PRESSURE</span>
                                 <div className="flex items-baseline gap-1.5 shrink-0">
-                                    <span className={`text-2xl sm:text-3xl font-sans tabular-nums font-black tracking-tighter ${pressure > 4000 ? 'text-rose-500' : 'text-sky-400'}`}>
+                                    <span className={`text-2xl sm:text-3xl font-sans tabular-nums font-black tracking-tighter ${getAlarmColorClass(pressure, 'STP_PRS', 'text-white')}`}>
                                         {formatReading(pressureDisplay, pressureUnit === 'psi' ? 0 : 1)}
                                     </span>
                                     <button type="button" onClick={event => { event.stopPropagation(); setActiveUnitMenu('STP_PRS'); }} className="cursor-pointer text-xs font-black text-cyan-300 uppercase tracking-widest hover:text-white">{pressureUnit}</button>
@@ -1465,79 +1424,12 @@ export default function ViewerTwin() {
                 );
 
             case 'PowerGrid':
-                return (
-                    <div className="grid grid-cols-2 grid-rows-2 gap-1.5 h-full p-1">
-                        {powerPacks.map((p, idx) => {
-                            const isRunning = p.rpm > 500;
-                            const statusOpacity = isRunning ? 'opacity-100' : 'opacity-90';
-                            const textColor = 'text-white';
-                            const labelColor = 'text-gray-400';
-                            const rpmValue = p.rpm == null ? null : Math.max(0, Number(p.rpm));
-                            const rpmFillPercent = 0; // No commissioned engine rating for a load percentage.
-                            const rpmColors = ['text-cyan-400', 'text-emerald-400', 'text-amber-400', 'text-violet-400'];
-                            const rpmBarColors = ['bg-cyan-400', 'bg-emerald-400', 'bg-amber-400', 'bg-violet-400'];
-                            const rpmColor = rpmColors[idx] || 'text-cyan-400';
-                            const rpmBarColor = rpmBarColors[idx] || 'bg-cyan-400';
-                            
-                            return (
-                                <div 
-                                    key={p.id} 
-                                    className={`bg-white/[0.03] ${statusOpacity} ${textColor} rounded-xl flex flex-col shadow-lg transition-all duration-1000 border border-white/5 cursor-pointer p-3 overflow-hidden`}
-                                    onClick={() => navigate(`/engine/${p.id}`)}
-                                >
-                                    <div className="flex items-start justify-between w-full">
-                                        <div className="flex flex-col items-start">
-                                            <span className={`${labelColor} text-[10px] font-black uppercase tracking-widest`}>{p.name.toUpperCase()}</span>
-                                        </div>
-                                        <span className={`text-lg leading-none font-black font-sans tabular-nums ${isRunning ? 'text-emerald-400' : 'text-red-400'}`}>
-                                            {isRunning ? 'ON' : 'OFF'}
-                                        </span>
-                                    </div>
-                                    <div className="flex-1" />
-                                    <div className="w-full flex items-baseline gap-1">
-                                        <span className={`text-2xl leading-none font-black font-sans tabular-nums ${rpmColor}`}>
-                                            {formatReading(rpmValue, 0)}
-                                        </span>
-                                        <span className="text-[10px] font-black uppercase tracking-wider text-gray-500">RPM</span>
-                                    </div>
-                                    <div className="relative mt-1 w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-                                        <div className={`h-full rounded-full ${rpmBarColor} transition-all duration-700`} style={{ width: `${rpmFillPercent}%` }} />
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </div>
-                );
+                return <PowerPackTiles data={data} onOpen={id => navigate(`/engine/${id}`)} />;
             case 'BOPStatus':
-                const rams = [
-                    { label: 'PIPE', status: '???', color: 'bg-slate-700' },
-                    { label: 'BLIND', status: '???', color: 'bg-slate-700' },
-                    { label: 'ANNLR', status: '???', color: 'bg-slate-700' },
-                    { label: 'ANNULAR', val: data.AnnularPressure ?? null, unit: 'PSI', color: 'text-cyan-400', defaultMax: 5000 },
-                    { label: 'ACCUM', val: data.AccumPressure ?? null, unit: 'PSI', color: 'text-amber-400', defaultMax: 5000 },
-                    { label: 'MANIFOLD', val: data.ManifoldPressure ?? null, unit: 'PSI', color: 'text-emerald-400', defaultMax: 5000 }
-                ];
-
                 return (
-                    <div className="grid grid-cols-3 grid-rows-2 gap-2 h-full pb-1 px-1">
-                        {rams.map((r, i) => (
-                            <div key={i} className="bg-white/[0.03] border border-white/5 rounded-xl p-2 flex flex-col items-start justify-between overflow-hidden">
-                                <span className="text-[9px] text-gray-500 font-black uppercase mb-0.5 w-full text-left">{r.label}</span>
-                                {r.status ? (
-                                    <span className="text-lg leading-none font-black text-white/90">{r.status}</span>
-                                ) : (
-                                    <>
-                                        <div className="flex items-baseline gap-1">
-                                            <span className={`text-xl leading-none font-black font-sans tabular-nums ${r.color}`}>{formatReading(r.val, 0)}</span>
-                                            <span className="text-[8px] text-gray-600 font-black uppercase">{r.unit}</span>
-                                        </div>
-                                        <div className="relative mt-1 w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-                                            <div className={`${r.color.replace('text-', 'bg-')} h-full rounded-full transition-all duration-700`} style={{ width: `${Math.max(6, Math.min(100, (r.val / r.defaultMax) * 100))}%` }} />
-                                        </div>
-                                    </>
-                                )}
-                            </div>
-                        ))}
+                    <div className="relative h-full">
+                        {String(activeUnitMenu).startsWith('BOP_') && <UnitMenu sourceUnit="psi" value={selectedUnit(activeUnitMenu, 'psi')} onChange={unit => updateDisplayUnit(activeUnitMenu, unit)} onClose={() => setActiveUnitMenu(null)} />}
+                        <BopTiles data={data} unitFor={selectedUnit} valueFor={valueInUnit} onUnit={setActiveUnitMenu} />
                     </div>
                 );
             default:

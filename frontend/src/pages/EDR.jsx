@@ -1,5 +1,4 @@
 import { serverNow } from '../clock';
-import './EDR.css';
 /*
 
  * EDR_ONE_FILE_COPY.jsx
@@ -99,6 +98,7 @@ import {
 import axios from 'axios';
 
 import { getModbusDevices, getPreference, getRigData, setPreference } from '../api';
+import { numeric } from '../telemetry';
 
 
 
@@ -3441,13 +3441,8 @@ const numericOrZero = (value) => {
 
 
 
-const numericOrNull = (value) => {
-
-    const n = Number(value);
-
-    return Number.isFinite(n) ? n : null;
-
-};
+// Number(null) is 0: a plain Number() drew every missing sample as a measured zero.
+const numericOrNull = numeric;
 
 const firstNumericValue = (source, keys) => {
 
@@ -3501,6 +3496,7 @@ const applyDepthAliases = (values, source = null) => {
 
 // Saved EDR layouts from earlier installs use grouped IDs, while DAQ-10 history
 // is returned under current register and dashboard names. Keep old layouts live.
+const ENGINE_CHANNEL = /^(cat_engine|gs\d+|engine|generator)\./i;
 const EDR_HISTORY_VALUE_ALIASES = {
     'drilling.wob': ['WOB', 'WeightOnBit', 'DAQ10_WOB_FLOAT32'],
     'drilling.rop': ['ROP', 'DAQ10_ROP_FLOAT32'],
@@ -3832,9 +3828,9 @@ const guessDaqRange = (channelId, label = '') => {
 
     if (key.includes('strokes1') || key.includes('strokes2') || key.includes('stroke')) return { min: 0, max: 100000 };
 
-    if (key.includes('flow in')) return { min: 0, max: 1200 };
+    if (key.includes('flow in') || key.includes('flow_in') || key.includes('flow_rt')) return { min: 0, max: 1200 };
 
-    if (key.includes('flow out')) return { min: 0, max: 100 };
+    if (key.includes('flow out') || key.includes('flow_out')) return { min: 0, max: 100 };
 
     if (key.includes('trip_tnk') || key.includes('trip tank')) return { min: 0, max: 10 };
 
@@ -7257,6 +7253,8 @@ export function EdrView({
 
             'mudpump.total_spm': 'TOT_SPM',
 
+            'mudpump.flow_in': 'FLOW_RT',           // the register is in gpm; the grouped channel was labelled L/min
+            'mudpump.flow_out_percentage': 'FLOW_OUT',
             'mudpump.pump_1_spm': 'MP1_SPM',
 
             'mudpump.pump_2_spm': 'MP2_SPM',
@@ -7279,6 +7277,8 @@ export function EdrView({
 
             pens: strip.pens.map((pen, pi) => {
 
+                // Layouts saved before this was corrected hold the drill string's RPM as the engine's.
+                if (strip.title === 'CAT ENG' && pen.channelId === 'RPM') return { ...pen, channelId: 'cat_engine.rpm', min: 0, max: 2000 };
                 if (allowed.has(pen.channelId)) {
 
                     const directMeta = daqChannels.find(c => c.id === pen.channelId);
@@ -7329,7 +7329,8 @@ export function EdrView({
 
                 const prefixLess = parts[parts.length - 1];
 
-                const matchedChan = daqChannels.find(c => c.id.toLowerCase() === prefixLess.toLowerCase());
+                // An engine channel never falls back to a rig register of the same last word: RPM there is the speed of the drill string.
+                const matchedChan = ENGINE_CHANNEL.test(pen.channelId) ? null : daqChannels.find(c => c.id.toLowerCase() === prefixLess.toLowerCase());
 
                 if (matchedChan && allowed.has(matchedChan.id)) {
 
@@ -7377,7 +7378,8 @@ export function EdrView({
 
                 const prefixLess = parts[parts.length - 1];
 
-                const matchedChan = daqChannels.find(c => c.id.toLowerCase() === prefixLess.toLowerCase());
+                // An engine channel never falls back to a rig register of the same last word: RPM there is the speed of the drill string.
+                const matchedChan = ENGINE_CHANNEL.test(id) ? null : daqChannels.find(c => c.id.toLowerCase() === prefixLess.toLowerCase());
 
                 return matchedChan && allowed.has(matchedChan.id) ? matchedChan.id : null;
 
@@ -7530,36 +7532,6 @@ export function EdrView({
 
 
 
-    const makeZeroPoint = useCallback((timestamp) => {
-
-        const values = {};
-
-        historyChannels.forEach(id => { values[id] = 0; });
-
-        return { timestamp, depth: 0, values };
-
-    }, [historyChannels]);
-
-
-
-    const makeZeroSeries = useCallback((anchorTs = null) => {
-        const end = customRange ? customRange.stop : (Number.isFinite(anchorTs) ? anchorTs : Date.now());
-        const start = customRange ? customRange.start : end - timeWindowMs;
-
-        // A few anchors are enough for perfectly continuous horizontal zero lines.
-
-        const mid = start + ((end - start) / 2);
-
-        return [start, mid, end]
-
-            .filter(ts => Number.isFinite(ts))
-
-            .map(ts => makeZeroPoint(ts));
-
-    }, [customRange, makeZeroPoint, timeWindowMs]);
-
-
-
     const normalizeHistoryRow = useCallback((row) => {
 
         const values = {};
@@ -7700,7 +7672,7 @@ export function EdrView({
 
         }
 
-    }, [customRange, historyChannels, makeZeroSeries, mergePoints, normalizeHistoryRow, timeRange]);
+    }, [customRange, historyChannels, mergePoints, normalizeHistoryRow, timeRange]);
 
     // Warm every standard time window after the active view has started. This
     // keeps range changes immediate while avoiding a burst of Influx queries.
@@ -7817,6 +7789,7 @@ export function EdrView({
         historyChannels.forEach(id => {
 
             if (id in values) values[id] = numericOrNull(values[id]);
+            else if (EDR_HISTORY_VALUE_ALIASES[id]) values[id] = firstNumericValue(values, EDR_HISTORY_VALUE_ALIASES[id]);      // the same names history is read under
         });
         applyDepthAliases(values);
 
@@ -8554,7 +8527,7 @@ export function EdrView({
 
 
 
-                <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
+                <Box sx={{ flexWrap: 'wrap', display: 'flex', gap: 0.5, alignItems: 'center' }}>
 
                     {indexMode === 'time' && (
 
@@ -9417,11 +9390,6 @@ const TOP_READOUTS = [
 
 export default function EdrStandalonePage() {
 
-    // Marks the page so the floating buttons can be moved clear of the legends.
-    React.useEffect(() => {
-        document.body.classList.add('edr-active');
-        return () => document.body.classList.remove('edr-active');
-    }, []);
 
     return (
 

@@ -1,0 +1,21 @@
+.eng-page { display: flex; flex-direction: column; gap: 12px; color: #f1f5f9; }
+.eng-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 10px 16px; border: 1px solid rgba(148,163,184,.2); border-radius: 12px; background: #131d2e; }
+.eng-head h1 { margin: 0; font-size: 22px; font-weight: 800; }
+.eng-back { display: inline-flex; align-items: center; gap: 4px; padding: 6px 11px 6px 7px; border: 1px solid #38506f; border-radius: 7px; color: #dbe6f3; font-size: 13px; font-weight: 700; }
+.eng-back:hover { background: #1e3350; }
+.eng-state { display: inline-flex; align-items: center; gap: 6px; color: var(--state); font-size: 15px; font-weight: 800; }
+.eng-head dl { display: flex; gap: 26px; margin: 0 0 0 auto; }
+.eng-head dt { font-size: 12px; color: #a8b5c5; font-weight: 600; }
+.eng-head dd { margin: 0; font-size: 22px; font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.eng-head small { font-size: 13px; color: #a8b5c5; font-weight: 600; }
+.eng-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(420px, 38%); gap: 14px; align-items: start; }
+.eng-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.eng-card { padding: 11px 14px; border: 1px solid rgba(148,163,184,.18); border-radius: 10px; background: #1a263a; }
+.eng-card h3 { margin: 0; font-size: 13px; font-weight: 600; color: #b9c5d4; }
+.eng-card p { display: flex; align-items: baseline; gap: 6px; margin: 4px 0 0; }
+.eng-card strong { font-size: 30px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.eng-card span { font-size: 14px; color: #a8b5c5; font-weight: 600; }
+.eng-level { height: 5px; margin-top: 8px; border-radius: 4px; background: rgba(148,163,184,.2); overflow: hidden; }
+.eng-level i { display: block; height: 100%; background: #38bdf8; border-radius: 0 4px 4px 0; transition: width .5s; }
+.eng-silent { margin: 10px 2px 14px; font-size: 13px; color: #a8b5c5; }
+@media (max-width: 1180px) { .eng-body { grid-template-columns: minmax(0, 1fr); } .eng-trends { position: static; } .eng-head dl { margin-left: 0; } }

@@ -974,10 +974,12 @@ def get_slot_history(
 def get_slot_series(
     slot: str,
     range: str = "-1h",
+    start: Optional[datetime] = None,
+    stop: Optional[datetime] = None,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    """Recorded history for one generator only.
+    """Recorded history for one generator only: the last `range`, or the exact period `start` to `stop`.
 
     Needed because all four controllers publish the same field names: the shared history endpoint
     merges them by time and cannot say which set a value came from. This one filters by the device
@@ -990,10 +992,15 @@ def get_slot_series(
     if device is None:
         return {"slot": slot, "configured": False, "rows": []}
     from services.timescale import TimescaleWrapper
-    rows = TimescaleWrapper().query_device_range(device.name, range, "modbus") or []
+    if start or stop:
+        if not start or not stop or not timedelta(0) < _as_utc(stop) - _as_utc(start) <= timedelta(days=31):
+            raise HTTPException(status_code=422, detail="Give a start and a later stop, at most 31 days apart")
+        rows = TimescaleWrapper().query_device_window(device.name, _as_utc(start), _as_utc(stop)) or []
+    else:
+        rows = TimescaleWrapper().query_device_range(device.name, range, "modbus") or []
     renamed = []
     for row in rows:
-        out = {"time": row.get("time")}
+        out = {"time": row.get("time"), "_interval_ms": row.get("_interval_ms")}     # so a chart can tell a gap from a coarse step
         for source_field, page_key in CHANNEL_MAP.items():
             if row.get(source_field) is not None:
                 out[page_key] = row[source_field]

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api, { getPreference, setPreference } from '../api';
-import { Gauge, ArrowDownCircle, MapPin, LogOut, MessageSquare, Layers, Truck } from 'lucide-react';
+import { Gauge, ArrowDownCircle, MapPin, LogOut, Layers, Truck } from 'lucide-react';
 import { useRealtimeData } from '../hooks/useRealtimeData';
 import SetDepthModal from './SetDepthModal';
 import WellManagementModal from './WellManagementModal';
@@ -97,6 +97,12 @@ export default function WellManager({ role }) {
             setCurrentTime(new Date());
         }, 1000);
         return () => clearInterval(timer);
+    }, []);
+
+    useEffect(() => {
+        const show = () => setIsCentralMessageOpen(true);
+        window.addEventListener('open_central_messages', show);
+        return () => window.removeEventListener('open_central_messages', show);
     }, []);
 
     const handleTrigger = () => {
@@ -263,14 +269,6 @@ export default function WellManager({ role }) {
                 onClose={() => setIsWellModalOpen(false)}
                 onWellChanged={fetchWell}
             />
-            <button
-                onClick={() => setIsCentralMessageOpen(true)}
-                className="central-fab fixed bottom-3 right-3 z-[110] inline-flex items-center gap-2 rounded-xl border border-cyan-400/40 bg-cyan-500 px-3 py-1.5 text-[11px] font-black uppercase tracking-[0.12em] text-[#041726] shadow-[0_8px_20px_rgba(34,211,238,0.25)] transition hover:translate-y-[-1px] hover:bg-cyan-400"
-                title="Open Central Message Centre"
-            >
-                <MessageSquare size={20} strokeWidth={2.4} />
-                Central Messages
-            </button>
             <CentralMessageModal
                 isOpen={isCentralMessageOpen}
                 onClose={() => setIsCentralMessageOpen(false)}

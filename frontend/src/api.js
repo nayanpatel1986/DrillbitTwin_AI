@@ -422,9 +422,9 @@ export const getPowerPlantStatus = async () => {
 };
 
 /** Recorded history for one generator only, kept apart from the other three by device. */
-export const getPowerPlantSeries = async (slot, range = '-1h') => {
+export const getPowerPlantSeries = async (slot, range = '-1h', period = null) => {
     try {
-        const response = await api.get(`/power-plant/series/${encodeURIComponent(slot)}`, { params: { range } });
+        const response = await api.get(`/power-plant/series/${encodeURIComponent(slot)}`, { params: period || { range } });
         return response.data?.rows || [];
     } catch {
         return [];

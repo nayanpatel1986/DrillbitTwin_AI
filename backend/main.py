@@ -331,7 +331,7 @@ def apply_edr_aliases(row: Dict):
 def trim_history_rows(rows, selected: List[str], queried_fields: List[str]):
     if not selected and not queried_fields:
         return rows
-    keep = set(selected) | set(queried_fields) | {"time", "timestamp", "_time", "_quality", "_normalized_contract", "_sample_interval_ms"}
+    keep = set(selected) | set(queried_fields) | {"time", "timestamp", "_time", "_quality", "_normalized_contract", "_interval_ms"}
     trimmed = []
     for row in rows:
         if not isinstance(row, dict):

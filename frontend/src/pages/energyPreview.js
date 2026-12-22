@@ -28,7 +28,7 @@ export function makeEnergyPreview(hours) {
             const on = periods.find(({ from, to }) => j / steps * 100 >= from && j / steps * 100 < to)?.on ?? true;
             const power = i === 2 || !on ? 0 : Math.round(bases[i] * wave * 10) / 10;
             return { time: new Date(now - (steps - j) * intervalMs).toISOString(), active_power_in_use: power,
-                _sample_interval_ms: intervalMs };
+                _interval_ms: intervalMs };
         });
         const energy = series.slice(1).reduce((sum, row) => sum + row.active_power_in_use * intervalMs / 3600000, 0);
         history.series[slot] = series;

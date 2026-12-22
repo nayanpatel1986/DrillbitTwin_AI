@@ -29,7 +29,6 @@ const Cameras = lazyWithPreload(() => import('./pages/Cameras'));
 const DrillingOverviewPage = lazyWithPreload(() => import('./pages/DrillingOverview'));
 const EDR = lazyWithPreload(() => import('./pages/EDR'));
 const EdgeSyncPage = lazyWithPreload(() => import('./pages/EdgeSyncPage'));
-const EnergyDashboard = lazyWithPreload(() => import('./pages/EnergyDashboard'));
 const SpecializedServices = lazyWithPreload(() => import('./pages/SpecializedServices'));
 const EnerTwin = lazy(() => import('./pages/EnerTwin'));
 const GenSetHub = lazyWithPreload(() => import('./pages/GenSetHub'));
@@ -238,7 +237,6 @@ function AppShell({ role, handleLogout }) {
                 RigAnalyticsConfiguration,
                 DrillingTwin,
                 EdgeSyncPage,
-                EnergyDashboard,
                 GenSetHub,
                 Cameras,
                 EngineDetails,
@@ -308,7 +306,7 @@ function AppShell({ role, handleLogout }) {
                             {!operatorOnly && <Route path="/analytics/configuration" element={<RigAnalyticsConfiguration />} />}
                             <Route path="/mud-pump/:pumpId" element={<MudPump />} />
                             <Route path="/mud-pump" element={<Navigate to="/mud-pump/1" replace />} />
-                            {!operatorOnly && <Route path="/energy" element={<EnergyDashboard />} />}
+                            {!operatorOnly && <Route path="/energy" element={<Navigate to="/enertwin" replace />} />}
                             {!operatorOnly && <Route path="/enertwin/:uid?" element={<EnerTwin />} />}
                             {!operatorOnly && <Route path="/genset" element={<GenSetHub />} />}
                             {!operatorOnly && <Route path="/bop" element={<Navigate to="/operation?tab=bop" replace />} />}
